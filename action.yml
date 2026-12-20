@@ -1,0 +1,45 @@
+name: CI Discord notify
+description: Post one Discord embed summarising a workflow run (per-job results, duration, commit) with an optional GitHub Actions minutes footer.
+author: whoisjordangarcia
+branding:
+  icon: bell
+  color: green
+
+inputs:
+  webhook-url:
+    description: Discord webhook URL. Never logged; masked before use.
+    required: true
+  needs:
+    description: "`${{ toJSON(needs) }}` from the calling job."
+    required: true
+  billing-token:
+    description: Optional fine-grained PAT with only Account permissions -> Plan (read). When set, adds the Actions-minutes footer.
+    required: false
+    default: ""
+  included-minutes:
+    description: Monthly included Actions minutes (standard Linux) for the footer's percentage.
+    required: false
+    default: "2000"
+  github-token:
+    description: Token used to read the run's start time (needs actions:read). Defaults to the job's GITHUB_TOKEN.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Send Discord notification
+      shell: bash
+      env:
+        WEBHOOK_URL: ${{ inputs.webhook-url }}
+        NEEDS_JSON: ${{ inputs.needs }}
+        BILLING_TOKEN: ${{ inputs.billing-token }}
+        INCLUDED_MINUTES: ${{ inputs.included-minutes }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        if [ -z "$WEBHOOK_URL" ]; then
+          echo "::notice title=Discord notify::webhook-url is empty; skipping."
+          exit 0
+        fi
+        echo "::add-mask::$WEBHOOK_URL"
+        bash "$GITHUB_ACTION_PATH/scripts/notify.sh"

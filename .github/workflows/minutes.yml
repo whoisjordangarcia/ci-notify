@@ -1,0 +1,132 @@
+name: Actions minutes
+
+# Daily check of this month's GitHub Actions usage across the owner's private repos.
+# Posts to Discord when usage first crosses 50%, 75% or 90% of the included minutes in a month, and a short
+# summary every Monday (and on every manual run). Thresholds already alerted this month are remembered in this
+# repo's Actions cache (key minutes-alerted-YYYY-MM-<pct>), restored daily so it never ages out.
+on:
+  schedule:
+    - cron: "0 13 * * *"
+  workflow_dispatch:
+    inputs:
+      summary:
+        description: Post the usage summary even if it isn't Monday
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minutes
+  cancel-in-progress: false
+
+jobs:
+  minutes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      BILLING_TOKEN: ${{ secrets.BILLING_TOKEN }}
+      WEBHOOK_URL: ${{ vars.DISCORD_WEBHOOK_URL }}
+      OWNER: ${{ github.repository_owner }}
+      INCLUDED_MINUTES: ${{ vars.INCLUDED_MINUTES || '2000' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch this month's usage
+        id: usage
+        run: |
+          echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+          if [ -z "$BILLING_TOKEN" ] || [ -z "$WEBHOOK_URL" ]; then
+            echo "::warning title=Actions minutes::BILLING_TOKEN secret or DISCORD_WEBHOOK_URL variable is not set; nothing to do."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::$WEBHOOK_URL"
+          if ! m=$(bash scripts/minutes.sh); then
+            echo "::warning title=Actions minutes::Billing API call failed (check the BILLING_TOKEN PAT has Plan: read and has not expired)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Usage: $m"
+          {
+            echo "ok=true"
+            echo "used=$(jq -r .used <<<"$m")"
+            echo "raw=$(jq -r .raw <<<"$m")"
+            echo "included=$(jq -r .included <<<"$m")"
+            echo "pct=$(jq -r .pct <<<"$m")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore thresholds already alerted this month
+        if: steps.usage.outputs.ok == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .minutes-state
+          key: minutes-alerted-${{ steps.usage.outputs.month }}-restore
+          restore-keys: minutes-alerted-${{ steps.usage.outputs.month }}-
+
+      - name: Decide what to post
+        id: decide
+        if: steps.usage.outputs.ok == 'true'
+        env:
+          PCT: ${{ steps.usage.outputs.pct }}
+          FORCE_SUMMARY: ${{ github.event_name == 'workflow_dispatch' && inputs.summary }}
+        run: |
+          alerted=$(cat .minutes-state/alerted 2>/dev/null || echo 0)
+          crossed=0
+          for t in 50 75 90; do [ "$PCT" -ge "$t" ] && crossed=$t; done
+          alert=false
+          if [ "$crossed" -gt "$alerted" ]; then
+            alert=true
+            mkdir -p .minutes-state
+            echo "$crossed" > .minutes-state/alerted
+          fi
+          summary=false
+          if [ "$(date -u +%u)" = 1 ] || [ "$FORCE_SUMMARY" = true ]; then summary=true; fi
+          echo "Already alerted: ${alerted}%  crossed: ${crossed}%  alert=$alert summary=$summary"
+          { echo "alert=$alert"; echo "crossed=$crossed"; echo "summary=$summary"; } >> "$GITHUB_OUTPUT"
+
+      - name: Post to Discord
+        if: steps.decide.outputs.alert == 'true' || steps.decide.outputs.summary == 'true'
+        env:
+          ALERT: ${{ steps.decide.outputs.alert }}
+          CROSSED: ${{ steps.decide.outputs.crossed }}
+          USED: ${{ steps.usage.outputs.used }}
+          RAW: ${{ steps.usage.outputs.raw }}
+          INCLUDED: ${{ steps.usage.outputs.included }}
+          PCT: ${{ steps.usage.outputs.pct }}
+          MONTH: ${{ steps.usage.outputs.month }}
+          BILLING_URL: https://github.com/settings/billing/usage
+        run: |
+          if [ "$ALERT" = true ]; then
+            if [ "$CROSSED" -ge 90 ]; then color=$((0xef4444)); else color=$((0xf59e0b)); fi
+            title="⚠️ Actions minutes past ${CROSSED}%"
+          else
+            color=$((0x3b82f6))
+            title="📊 Actions minutes: weekly summary"
+          fi
+          left=$((INCLUDED - USED)); [ "$left" -lt 0 ] && left=0
+          payload=$(jq -n --arg title "$title" --argjson color "$color" --arg url "$BILLING_URL" \
+            --arg used "$USED" --arg raw "$RAW" --arg included "$INCLUDED" --arg pct "$PCT" --arg left "$left" --arg month "$MONTH" '
+            { username: "GitHub Actions", allowed_mentions: { parse: [] },
+              embeds: [ { title: $title, url: $url, color: $color,
+                description: "**\($used) / \($included)** minutes used in \($month) (\($pct)%)",
+                fields: [
+                  { name: "Left", value: "\($left) min", inline: true },
+                  { name: "Raw runner minutes", value: $raw, inline: true }
+                ],
+                footer: { text: "Linux-equivalent minutes on private repos; public repos are free" },
+                timestamp: (now | todate) } ] }')
+          code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+            --data-binary "$payload" "$WEBHOOK_URL" 2>/dev/null || true)
+          case $code in
+            2??) echo "Discord: HTTP $code" ;;
+            *) echo "::error title=Discord::webhook returned HTTP ${code:-none}"; exit 1 ;;
+          esac
+
+      - name: Remember the alerted threshold
+        if: steps.decide.outputs.alert == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .minutes-state
+          key: minutes-alerted-${{ steps.usage.outputs.month }}-${{ steps.decide.outputs.crossed }}

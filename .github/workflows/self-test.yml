@@ -1,0 +1,39 @@
+name: Self-test
+
+# Manual end-to-end check of the action: posts a real Discord message via vars.DISCORD_WEBHOOK_URL.
+on:
+  workflow_dispatch:
+    inputs:
+      outcome:
+        description: Result of the fake E2E job
+        type: choice
+        options: [success, failure]
+        default: success
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  fake-e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: '[ "${{ inputs.outcome }}" = success ]'
+
+  skipped-job:
+    if: inputs.outcome == 'never'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: "true"
+
+  notify:
+    if: ${{ always() && vars.DISCORD_WEBHOOK_URL != '' }}
+    needs: [fake-e2e, skipped-job]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          webhook-url: ${{ vars.DISCORD_WEBHOOK_URL }}
+          needs: ${{ toJSON(needs) }}
+          billing-token: ${{ secrets.BILLING_TOKEN }}
