@@ -7,7 +7,7 @@ branding:
 
 inputs:
   webhook-url:
-    description: Discord webhook URL. Never logged; masked before use.
+    description: Discord webhook URL. Pass a secret (secrets.DISCORD_WEBHOOK_URL), never a variable - inputs are printed in the log and only secrets are masked.
     required: true
   needs:
     description: The calling job's needs context serialised with toJSON(needs).

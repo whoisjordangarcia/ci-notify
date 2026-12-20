@@ -17,7 +17,7 @@ Add a final job to any workflow that runs on push:
 
 ```yaml
   notify:
-    if: ${{ always() && vars.DISCORD_WEBHOOK_URL != '' && github.event_name == 'push' }}
+    if: ${{ always() && github.event_name == 'push' }}
     needs: [e2e]            # every other job in the workflow
     runs-on: ubuntu-24.04
     permissions:
@@ -25,14 +25,14 @@ Add a final job to any workflow that runs on push:
     steps:
       - uses: whoisjordangarcia/ci-notify@v1
         with:
-          webhook-url: ${{ vars.DISCORD_WEBHOOK_URL }}
+          webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
           needs: ${{ toJSON(needs) }}
           billing-token: ${{ secrets.BILLING_TOKEN }}
 ```
 
 | Input | Required | Default | |
 |---|---|---|---|
-| `webhook-url` | yes | | Discord webhook. Masked; never logged. |
+| `webhook-url` | yes | | Discord webhook — **a secret**, never a variable (see below). Empty ⇒ the step skips. |
 | `needs` | yes | | `${{ toJSON(needs) }}` |
 | `billing-token` | no | `""` | PAT with Plan: read. Empty ⇒ no minutes footer. Any API error ⇒ footer silently omitted. |
 | `included-minutes` | no | `2000` | Monthly included standard-Linux minutes (GitHub Free: $12 ÷ $0.006/min). Use `3000` on Pro. |
@@ -51,11 +51,13 @@ total is shown in the minutes workflow's summary.
 
 ## Setup
 
-**Variable** (per repo): `DISCORD_WEBHOOK_URL` — repo Actions variable (Settings → Secrets and variables →
-Actions → Variables). Copy it between repos without printing it:
+**Secret** (per repo): `DISCORD_WEBHOOK_URL`. It must be a **secret**: the runner prints every `with:` and `env:`
+value in the step header, and only secrets are masked — a webhook in `vars.*` ends up in the run log (public for
+public repos). Job-level `if:` can't read secrets, so the job always runs on push and the action skips when the
+secret is empty.
 
 ```sh
-gh variable get DISCORD_WEBHOOK_URL -R whoisjordangarcia/trythefit | gh variable set DISCORD_WEBHOOK_URL -R whoisjordangarcia/<repo>
+gh secret set DISCORD_WEBHOOK_URL -R whoisjordangarcia/<repo>   # paste the webhook at the prompt
 ```
 
 Optional variable on this repo: `INCLUDED_MINUTES` (default `2000`).

@@ -1,6 +1,6 @@
 name: Self-test
 
-# Manual end-to-end check of the action: posts a real Discord message via vars.DISCORD_WEBHOOK_URL.
+# Manual end-to-end check of the action: posts a real Discord message via secrets.DISCORD_WEBHOOK_URL.
 on:
   workflow_dispatch:
     inputs:
@@ -27,13 +27,13 @@ jobs:
       - run: "true"
 
   notify:
-    if: ${{ always() && vars.DISCORD_WEBHOOK_URL != '' }}
+    if: ${{ always() }}
     needs: [fake-e2e, skipped-job]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: ./
         with:
-          webhook-url: ${{ vars.DISCORD_WEBHOOK_URL }}
+          webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
           needs: ${{ toJSON(needs) }}
           billing-token: ${{ secrets.BILLING_TOKEN }}
