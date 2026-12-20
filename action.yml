@@ -10,7 +10,7 @@ inputs:
     description: Discord webhook URL. Never logged; masked before use.
     required: true
   needs:
-    description: "`${{ toJSON(needs) }}` from the calling job."
+    description: The calling job's needs context serialised with toJSON(needs).
     required: true
   billing-token:
     description: Optional fine-grained PAT with only Account permissions -> Plan (read). When set, adds the Actions-minutes footer.

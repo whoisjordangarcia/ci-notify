@@ -31,7 +31,7 @@ jobs:
       OWNER: ${{ github.repository_owner }}
       INCLUDED_MINUTES: ${{ vars.INCLUDED_MINUTES || '2000' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Fetch this month's usage
         id: usage
@@ -59,7 +59,7 @@ jobs:
 
       - name: Restore thresholds already alerted this month
         if: steps.usage.outputs.ok == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .minutes-state
           key: minutes-alerted-${{ steps.usage.outputs.month }}-restore
@@ -126,7 +126,7 @@ jobs:
 
       - name: Remember the alerted threshold
         if: steps.decide.outputs.alert == 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .minutes-state
           key: minutes-alerted-${{ steps.usage.outputs.month }}-${{ steps.decide.outputs.crossed }}

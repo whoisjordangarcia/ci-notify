@@ -31,7 +31,7 @@ jobs:
     needs: [fake-e2e, skipped-job]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./
         with:
           webhook-url: ${{ vars.DISCORD_WEBHOOK_URL }}
