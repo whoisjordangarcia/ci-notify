@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "ci-notify",
+  "main": "src/index.ts",
+  "account_id": "c56d1c2d90bc088cdb21946196e52f50",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "ci.sahgood.com", "custom_domain": true }],
+  "durable_objects": {
+    "bindings": [{ "name": "COMMITS", "class_name": "CommitMessage" }],
+  },
+  // SQLite-backed Durable Objects are the ones available on the Workers Free plan.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CommitMessage"] }],
+  "vars": {
+    // Comma list of workflow names that never get a line (and never create a message).
+    // "Dependabot Updates" is GitHub's own dependabot job; it runs on the default branch.
+    "IGNORE_WORKFLOWS": "Actions minutes,Dependabot Updates",
+  },
+  // Secrets (wrangler secret put): DISCORD_WEBHOOK_URL, GITHUB_WEBHOOK_SECRET.
+  "observability": { "enabled": true },
+}

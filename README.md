@@ -1,17 +1,77 @@
 # ci-notify
 
-Shared Discord notifier for GitHub Actions, plus a daily GitHub Actions minutes alert.
+Discord CI notifications for the owner's GitHub repos, plus a daily GitHub Actions minutes alert.
 
-- **`whoisjordangarcia/ci-notify@v1`** — composite action that posts **one Discord embed** per run: green / red /
-  grey by result, `✅ repo · branch · passed` title linking to the run, the commit's first line and author, one field
-  per job (`✅ Playwright`, `❌ Billing`, `⏭ …`), the duration, a commit link and — when a billing token is given —
-  a footer `⏳ Actions minutes: 812 / 2000 this month (40%)`.
-- **`.github/workflows/minutes.yml`** — runs daily at 13:00 UTC: posts to Discord when this month's usage first
-  crosses **50%, 75% or 90%**, and a short summary every Monday (and on every manual run).
+- **`worker/`: the `ci.sahgood.com` Cloudflare Worker (current).** Each repo sends its `workflow_run` webhook
+  events to it, and it keeps **one Discord message per commit**, edited in place as the runs progress. It costs
+  no Actions minutes and needs no workflow changes.
+- **`.github/workflows/minutes.yml`** runs daily at 13:00 UTC. It posts to Discord when this month's usage
+  first crosses **50%, 75% or 90%**, and posts a short summary every Monday (and on every manual run).
+- **`whoisjordangarcia/ci-notify@v1`: deprecated.** A composite action that posts one embed per workflow run
+  from a final `notify` job. It is kept working for existing callers, but replace its job with the Worker (see
+  below): one push used to send 2–3 messages, and each `notify` job cost about 1 billed minute.
 
-This repo is public and holds no secrets; its own Actions minutes are free.
+This repo is public and holds no secrets.
 
-## Usage
+## Worker: one live message per commit
+
+```
+⏳ tally · main                                   → links the PR, or the commit
+`61153f5` feat: live CI message — Jordan Garcia
+⏳ CI
+✅ Deploy (1m 12s)                                 → each line links its run
+```
+
+- `POST /github` checks `X-Hub-Signature-256` (HMAC-SHA256) against `GITHUB_WEBHOOK_SECRET` and returns 401 if
+  it doesn't match. It accepts `workflow_run` events (`requested`, `in_progress`, `completed`) and answers
+  `ping` with 200.
+- Events are grouped by **repo + head SHA**, so the push-triggered and PR-triggered runs of one commit share a
+  message (a workflow that ran for both events gets a second line, `CI · PR`).
+- There is one SQLite-backed Durable Object per commit (`CommitMessage`). It stores the Discord message id and
+  each workflow's latest state, and ignores out-of-order or duplicate events by comparing run attempt,
+  `updated_at` and status. Webhook requests only update storage. The DO's alarm, 2 s later, is the only code
+  that talks to Discord: the first sync creates the message (`POST …?wait=true`) and later syncs edit it
+  (`PATCH …/messages/{id}`). Bursts of events collapse into one edit, a failed Discord call is retried, and a
+  429 is retried after `Retry-After`. If the message was deleted by hand, the next sync posts a new one.
+- Colour is grey while any run is going, red as soon as any run fails, and green when everything succeeded.
+  `allowed_mentions` is empty, so nobody gets pinged.
+- Noise rules: workflows listed in the `IGNORE_WORKFLOWS` var (comma list; set to
+  `Actions minutes,Dependabot Updates`) are dropped, as are events for `dependabot/**` branches. If every run of
+  a commit ends up skipped or cancelled, the message is deleted.
+- The alarm deletes a commit's storage 7 days after its last update.
+
+### Add a repo
+
+The webhook secret is in `~/.config/ci-notify/github-webhook-secret` (chmod 600) on the owner's machine:
+
+```sh
+jq -n --arg s "$(tr -d '\n' < ~/.config/ci-notify/github-webhook-secret)" \
+  '{name:"web",events:["workflow_run"],config:{url:"https://ci.sahgood.com/github",content_type:"json",secret:$s}}' |
+  gh api -X POST repos/whoisjordangarcia/<repo>/hooks --input -
+```
+
+GitHub sends a `ping` right away. Check that it got a 200: repo Settings → Webhooks → Recent deliveries. Then
+remove that repo's old `notify` job (the `whoisjordangarcia/ci-notify@v1` step) so it doesn't post twice.
+
+### Develop and deploy
+
+Run these in `worker/` (Bun; Oxlint and Oxfmt via `oxlint-config-sahgood`; Vitest with `@cloudflare/vitest-plugin`):
+
+```sh
+bun install              # also installs the pre-commit hook: format, lint, typecheck, tests, build
+bun run test
+bun run deploy           # wrangler deploy → ci.sahgood.com (custom domain; workers_dev is off)
+```
+
+Secrets (`wrangler secret put`, never printed): `GITHUB_WEBHOOK_SECRET` (the file above) and
+`DISCORD_WEBHOOK_URL`, piped from `gh variable get DISCORD_WEBHOOK_URL -R whoisjordangarcia/sahgoodgroup | tr -d '\n' |
+bunx wrangler secret put DISCORD_WEBHOOK_URL`. After you rotate the Discord webhook, put the new one there.
+
+Every Discord sync writes a log line with its message id
+(`{"discord":"create"|"edit"|"delete","repo",...,"messageId"}`); `bunx wrangler tail ci-notify` shows them.
+
+## Action (deprecated)
+
 
 Add a final job to any workflow that runs on push:
 

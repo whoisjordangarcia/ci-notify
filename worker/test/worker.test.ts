@@ -1,0 +1,251 @@
+import {
+  listDurableObjectIds,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
+
+import { RETAIN_MS, type CommitMessage } from "../src/commit-message";
+import type { WorkflowRunPayload } from "../src/github";
+import { groupKey } from "../src/index";
+import type { Group } from "../src/state";
+import { SHA, sign, workflowRun } from "./helpers";
+
+const WEBHOOK = "https://discord.test/api/webhooks/1/token";
+// Durable Object storage persists across tests in a file, so each test uses its own commit.
+let sha = SHA;
+let shaCounter = 0;
+const stub = () =>
+  env.COMMITS.getByName(groupKey("whoisjordangarcia/tally", sha));
+const run = (options: Parameters<typeof workflowRun>[0] = {}) =>
+  workflowRun({ sha, ...options });
+
+async function deliver(payload: WorkflowRunPayload): Promise<Response> {
+  const body = JSON.stringify(payload);
+  return exports.default.fetch("https://ci.sahgood.com/github", {
+    method: "POST",
+    body,
+    headers: {
+      "content-type": "application/json",
+      "x-github-event": "workflow_run",
+      "x-hub-signature-256": await sign(body),
+    },
+  });
+}
+
+const urlOf = (input: RequestInfo | URL): string =>
+  input instanceof Request ? input.url : input.toString();
+
+let fetchSpy: MockInstance<typeof fetch>;
+let nextId = 1000;
+
+beforeEach(() => {
+  sha = `${SHA.slice(0, -4)}${String(++shaCounter).padStart(4, "0")}`;
+  fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(urlOf(input));
+    if (init?.method === "POST") {
+      return Promise.resolve(Response.json({ id: String(++nextId) }));
+    }
+    if (init?.method === "PATCH" && url.pathname.endsWith("/messages/404")) {
+      return Promise.resolve(new Response("Unknown Message", { status: 404 }));
+    }
+    return Promise.resolve(Response.json({}));
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const calls = () =>
+  fetchSpy.mock.calls.map(([input, init]) => ({
+    method: init?.method,
+    url: urlOf(input),
+    body:
+      typeof init?.body === "string"
+        ? (JSON.parse(init.body) as {
+            embeds: { color: number; title: string; description: string }[];
+          })
+        : null,
+  }));
+
+describe("one live message per commit", () => {
+  it("creates the message once, then edits it in place", async () => {
+    expect((await deliver(run({ id: 1, name: "CI" }))).status).toBe(202);
+    expect(
+      (
+        await deliver(
+          run({
+            id: 2,
+            workflowId: 2,
+            name: "Deploy",
+            event: "pull_request",
+            pr: 4,
+          }),
+        )
+      ).status,
+    ).toBe(202);
+    expect(fetchSpy).not.toHaveBeenCalled(); // Discord is only called from the alarm
+
+    expect(await runDurableObjectAlarm(stub())).toBe(true);
+    expect(calls()).toHaveLength(1);
+    const [create] = calls();
+    expect(create?.method).toBe("POST");
+    expect(create?.url).toBe(`${WEBHOOK}?wait=true`);
+    expect(create?.body?.embeds[0]?.description).toContain("⏳ [CI]");
+    expect(create?.body?.embeds[0]?.description).toContain("⏳ [Deploy]");
+
+    const messageId = String(nextId);
+    await deliver(
+      run({
+        id: 1,
+        action: "completed",
+        status: "completed",
+        conclusion: "success",
+        updatedAt: "2026-12-20T10:01:12Z",
+      }),
+    );
+    await deliver(
+      run({
+        id: 2,
+        workflowId: 2,
+        name: "Deploy",
+        event: "pull_request",
+        pr: 4,
+        action: "completed",
+        status: "completed",
+        conclusion: "failure",
+        updatedAt: "2026-12-20T10:00:30Z",
+      }),
+    );
+    expect(await runDurableObjectAlarm(stub())).toBe(true);
+    expect(calls()).toHaveLength(2);
+    const edit = calls()[1];
+    expect(edit?.method).toBe("PATCH");
+    expect(edit?.url).toBe(`${WEBHOOK}/messages/${messageId}`);
+    expect(edit?.body?.embeds[0]?.color).toBe(0xe7_4c_3c);
+    expect(edit?.body?.embeds[0]?.description).toContain("✅ [CI]");
+    expect(edit?.body?.embeds[0]?.description).toContain("(1m 12s)");
+
+    const group = await runInDurableObject(stub(), (o: CommitMessage) =>
+      o.getGroup(),
+    );
+    expect(group?.messageId).toBe(messageId);
+    expect(group?.synced).toBe(group?.version);
+    const ids = (await listDurableObjectIds(env.COMMITS)).map(String);
+    expect(ids).toContain(
+      env.COMMITS.idFromName(
+        groupKey("whoisjordangarcia/tally", sha),
+      ).toString(),
+    );
+  });
+
+  it("does not touch Discord for stale, ignored or dependabot events", async () => {
+    await deliver(
+      run({
+        action: "completed",
+        status: "completed",
+        conclusion: "success",
+        updatedAt: "2026-12-20T10:05:00Z",
+      }),
+    );
+    await runDurableObjectAlarm(stub());
+    expect(calls()).toHaveLength(1);
+
+    const stale = await deliver(
+      run({
+        action: "in_progress",
+        status: "in_progress",
+        updatedAt: "2026-12-20T10:01:00Z",
+      }),
+    );
+    expect(await stale.text()).toBe("Stale");
+    expect(
+      await (
+        await deliver(run({ name: "Actions minutes", workflowId: 9 }))
+      ).text(),
+    ).toBe("Skipped");
+    expect(
+      await (
+        await deliver(run({ branch: "dependabot/npm_and_yarn/x" }))
+      ).text(),
+    ).toBe("Skipped");
+    // Only the 7-day retention alarm is left: it doesn't call Discord.
+    await runDurableObjectAlarm(stub());
+    expect(calls()).toHaveLength(1);
+  });
+
+  it("re-posts when the message was deleted by hand", async () => {
+    await deliver(run({ id: 1 }));
+    await runInDurableObject(stub(), (_o: CommitMessage, state) => {
+      const g = state.storage.kv.get<Group>("group");
+      if (g) {
+        state.storage.kv.put("group", { ...g, messageId: "404" });
+      }
+    });
+    await runDurableObjectAlarm(stub());
+    expect(calls().map((c) => c.method)).toEqual(["PATCH", "POST"]);
+  });
+
+  it("deletes the message if every run ends up skipped or cancelled", async () => {
+    await deliver(run({ id: 1 }));
+    await runDurableObjectAlarm(stub());
+    await deliver(
+      run({
+        id: 1,
+        action: "completed",
+        status: "completed",
+        conclusion: "skipped",
+        updatedAt: "2026-12-20T10:00:09Z",
+      }),
+    );
+    await runDurableObjectAlarm(stub());
+    const [, del] = calls();
+    expect(del?.method).toBe("DELETE");
+    expect(del?.url).toBe(`${WEBHOOK}/messages/${nextId}`);
+  });
+
+  it("retries later when Discord rate-limits", async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response("", { status: 429, headers: { "retry-after": "3" } }),
+    );
+    await deliver(run({ id: 1 }));
+    await runDurableObjectAlarm(stub());
+    expect(await runDurableObjectAlarm(stub())).toBe(true); // rescheduled
+    expect(calls().map((c) => c.method)).toEqual(["POST", "POST"]);
+    const group = await runInDurableObject(stub(), (o: CommitMessage) =>
+      o.getGroup(),
+    );
+    expect(group?.messageId).toBe(String(nextId));
+  });
+
+  it("deletes its storage 7 days after the last update", async () => {
+    await deliver(run({ id: 1 }));
+    await runDurableObjectAlarm(stub());
+    expect(
+      await runInDurableObject(stub(), (o: CommitMessage) => o.getGroup()),
+    ).toBeDefined();
+    await runInDurableObject(stub(), (_o: CommitMessage, state) => {
+      const g = state.storage.kv.get<Group>("group");
+      if (g) {
+        state.storage.kv.put("group", {
+          ...g,
+          lastUpdate: Date.now() - RETAIN_MS - 1,
+        });
+      }
+    });
+    expect(await runDurableObjectAlarm(stub())).toBe(true);
+    expect(
+      await runInDurableObject(stub(), (o: CommitMessage) => o.getGroup()),
+    ).toBeUndefined();
+  });
+});

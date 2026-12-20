@@ -1,0 +1,148 @@
+import type { Group, RunState } from "./state";
+
+export const COLORS = {
+  running: 0x95_a5_a6,
+  success: 0x2e_cc_71,
+  failure: 0xe7_4c_3c,
+} as const;
+
+const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
+const QUIET = new Set(["skipped", "cancelled"]);
+
+const RUN_ICONS: Record<string, string> = {
+  success: "✅",
+  failure: "❌",
+  timed_out: "❌",
+  startup_failure: "❌",
+  cancelled: "🚫",
+  skipped: "⏭️",
+  action_required: "⚠️",
+  neutral: "➖",
+  stale: "➖",
+};
+
+export interface DiscordEmbed {
+  title: string;
+  url: string;
+  description: string;
+  color: number;
+}
+
+export interface DiscordMessage {
+  embeds: DiscordEmbed[];
+  allowed_mentions: { parse: never[] };
+}
+
+function escapeMarkdown(text: string): string {
+  return text.replaceAll(/[\\*_~`|[\]<>#@]/g, String.raw`\$&`);
+}
+
+function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+export function formatDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+  if (seconds < 3600) {
+    return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  }
+  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+}
+
+function runIcon(run: RunState): string {
+  if (run.status !== "completed") {
+    return "⏳";
+  }
+  return RUN_ICONS[run.conclusion ?? ""] ?? "❔";
+}
+
+function runLine(run: RunState, label: string): string {
+  let line = `${runIcon(run)} [${escapeMarkdown(label)}](${run.url})`;
+  if (run.status === "completed" && run.startedAt) {
+    const ms = Date.parse(run.updatedAt) - Date.parse(run.startedAt);
+    if (Number.isFinite(ms)) {
+      line += ` (${formatDuration(ms)})`;
+    }
+  }
+  return line;
+}
+
+type Overall = "running" | "success" | "failure" | "neutral";
+
+function overall(runs: RunState[]): Overall {
+  if (
+    runs.some((r) => r.status === "completed" && FAILED.has(r.conclusion ?? ""))
+  ) {
+    return "failure";
+  }
+  if (runs.some((r) => r.status !== "completed")) {
+    return "running";
+  }
+  const ok = runs.every((r) =>
+    ["success", "skipped", "neutral"].includes(r.conclusion ?? ""),
+  );
+  return ok && runs.some((r) => r.conclusion === "success")
+    ? "success"
+    : "neutral";
+}
+
+const OVERALL: Record<Overall, { icon: string; color: number }> = {
+  running: { icon: "⏳", color: COLORS.running },
+  success: { icon: "✅", color: COLORS.success },
+  failure: { icon: "❌", color: COLORS.failure },
+  neutral: { icon: "⚪", color: COLORS.running },
+};
+
+/**
+ * The Discord message for a commit, or `null` when no message should exist
+ * (every run finished as skipped or cancelled).
+ */
+export function render(group: Group): DiscordMessage | null {
+  const runs = Object.values(group.runs).toSorted(
+    (a, b) => a.name.localeCompare(b.name) || a.event.localeCompare(b.event),
+  );
+  // Also true for no runs at all.
+  if (
+    runs.every((r) => r.status === "completed" && QUIET.has(r.conclusion ?? ""))
+  ) {
+    return null;
+  }
+  const names = new Map<string, number>();
+  for (const run of runs) {
+    names.set(run.name, (names.get(run.name) ?? 0) + 1);
+  }
+  const lines = runs.map((run) =>
+    runLine(
+      run,
+      (names.get(run.name) ?? 0) > 1 && run.event !== "push"
+        ? `${run.name} · ${run.event === "pull_request" ? "PR" : run.event}`
+        : run.name,
+    ),
+  );
+
+  const { commit } = group;
+  const { icon, color } = OVERALL[overall(runs)];
+  const repoName = commit.repo.split("/").pop() ?? commit.repo;
+  const sha = commit.sha.slice(0, 7);
+  let head = `[\`${sha}\`](${commit.commitUrl})`;
+  if (commit.title) {
+    head += ` ${escapeMarkdown(truncate(commit.title, 120))}`;
+  }
+  if (commit.author) {
+    head += ` — ${escapeMarkdown(commit.author)}`;
+  }
+  return {
+    embeds: [
+      {
+        title: truncate(`${icon} ${repoName} · ${commit.branch || sha}`, 256),
+        url: commit.prUrl ?? commit.commitUrl,
+        description: truncate([head, ...lines].join("\n"), 4096),
+        color,
+      },
+    ],
+    allowed_mentions: { parse: [] },
+  };
+}

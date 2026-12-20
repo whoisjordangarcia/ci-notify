@@ -1,0 +1,7 @@
+# Local checks gate every commit; CI runs no lint/typecheck/test/build jobs.
+cd worker || exit 1
+bunx lint-staged --concurrent false
+bun run lint
+bun run typecheck
+bun run test
+bun run build
