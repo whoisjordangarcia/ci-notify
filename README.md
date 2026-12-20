@@ -71,7 +71,7 @@ Optional variable on this repo: `INCLUDED_MINUTES` (default `2000`).
 3. Store it in every repo that uses the action, and here (the minutes workflow needs it):
 
    ```sh
-   for r in ci-notify trythefit tally dotfiles omarcheat libghostty-spm eft-dma-radar-silk oxlint-config-sahgood personal-website-nextjs sahgoodgroup; do
+   for r in ci-notify trythefit tally dotfiles omarcheat libghostty-spm eft-dma-radar-silk oxlint-config-sahgood; do
      gh secret set BILLING_TOKEN -R "whoisjordangarcia/$r" < token.txt
    done
    shred -u token.txt
