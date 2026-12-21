@@ -9,8 +9,7 @@ const SITE_IDS: Record<string, string> = {
   "whoisjordangarcia/omniscope": "61707cc5-5e71-4237-a8dc-4b7ecc902c9a",
 };
 
-export const TALLY_RELEASES_URL =
-  "https://tally.arickho.workers.dev/api/releases";
+export const TALLY_RELEASES_URL = "https://tally.sahgood.com/api/releases";
 
 export interface ReleaseWebhookPayload {
   action?: string;
