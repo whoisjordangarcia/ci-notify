@@ -24,6 +24,9 @@ export function groupKey(repo: string, sha: string): string {
 export default {
   async fetch(request, env): Promise<Response> {
     const { pathname } = new URL(request.url);
+    if (pathname === "/health") {
+      return text("ok");
+    }
     if (pathname !== "/github") {
       return text("Not found", 404);
     }

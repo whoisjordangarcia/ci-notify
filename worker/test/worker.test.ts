@@ -249,3 +249,11 @@ describe("one live message per commit", () => {
     ).toBeUndefined();
   });
 });
+
+describe("health", () => {
+  it("answers ok without a webhook signature", async () => {
+    const res = await exports.default.fetch("https://ci.sahgood.com/health");
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("ok");
+  });
+});
