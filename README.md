@@ -3,8 +3,10 @@
 Discord CI notifications for the owner's GitHub repos, plus a daily GitHub Actions minutes alert.
 
 - **`worker/`: the `ci.sahgood.com` Cloudflare Worker (current).** Each repo sends its `workflow_run` webhook
-  events to it, and it keeps **one Discord message per commit**, edited in place as the runs progress. It costs
-  no Actions minutes and needs no workflow changes.
+  events to it, and it keeps **one Discord message per commit**, edited in place as the runs progress. It also
+  handles `release` events: a published GitHub Release on a tracked site posts a dated release marker (with the
+  release notes as the description) to Tally (`POST /api/releases`). It costs no Actions minutes and needs no
+  workflow changes.
 - **`.github/workflows/minutes.yml`** runs daily at 13:00 UTC. It posts to Discord when this month's usage
   first crosses **50%, 75% or 90%**, and posts a short summary every Monday (and on every manual run).
 - **`whoisjordangarcia/ci-notify@v1`: deprecated.** A composite action that posts one embed per workflow run
@@ -46,7 +48,7 @@ The webhook secret is in `~/.config/ci-notify/github-webhook-secret` (chmod 600)
 
 ```sh
 jq -n --arg s "$(tr -d '\n' < ~/.config/ci-notify/github-webhook-secret)" \
-  '{name:"web",events:["workflow_run"],config:{url:"https://ci.sahgood.com/github",content_type:"json",secret:$s}}' |
+  '{name:"web",events:["workflow_run","release"],config:{url:"https://ci.sahgood.com/github",content_type:"json",secret:$s}}' |
   gh api -X POST repos/whoisjordangarcia/<repo>/hooks --input -
 ```
 
@@ -63,7 +65,8 @@ bun run test
 bun run deploy           # wrangler deploy → ci.sahgood.com (custom domain; workers_dev is off)
 ```
 
-Secrets (`wrangler secret put`, never printed): `GITHUB_WEBHOOK_SECRET` (the file above) and
+Secrets (`wrangler secret put`, never printed): `GITHUB_WEBHOOK_SECRET` (the file above),
+`TALLY_RELEASE_TOKEN` (the same value as Tally's `RELEASE_TOKEN`, from `~/.config/tally/release-token`), and
 `DISCORD_WEBHOOK_URL`, piped from `gh variable get DISCORD_WEBHOOK_URL -R whoisjordangarcia/sahgoodgroup | tr -d '\n' |
 bunx wrangler secret put DISCORD_WEBHOOK_URL`. After you rotate the Discord webhook, put the new one there.
 

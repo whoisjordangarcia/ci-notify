@@ -9,6 +9,7 @@ export default defineConfig({
         bindings: {
           GITHUB_WEBHOOK_SECRET: "test-webhook-secret",
           DISCORD_WEBHOOK_URL: "https://discord.test/api/webhooks/1/token",
+          TALLY_RELEASE_TOKEN: "test-release-token",
         },
       },
     }),

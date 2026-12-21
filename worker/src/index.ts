@@ -1,6 +1,11 @@
 import type { Env } from "./env";
 import { parseIgnoreList, toUpdate, type WorkflowRunPayload } from "./github";
 import { verifySignature } from "./signature";
+import {
+  postRelease,
+  toReleaseMarker,
+  type ReleaseWebhookPayload,
+} from "./tally";
 
 export { CommitMessage } from "./commit-message";
 
@@ -38,6 +43,39 @@ export default {
     const event = request.headers.get("x-github-event");
     if (event === "ping") {
       return text("pong");
+    }
+    if (event === "release") {
+      let payload: ReleaseWebhookPayload;
+      try {
+        payload = JSON.parse(
+          new TextDecoder().decode(body),
+        ) as ReleaseWebhookPayload;
+      } catch {
+        return text("Invalid JSON", 400);
+      }
+      const marker = toReleaseMarker(payload);
+      if (!marker) return text("Skipped", 202);
+      const token = env.TALLY_RELEASE_TOKEN?.trim();
+      if (!token) {
+        // oxlint-disable-next-line no-console -- warning in Worker logs; no secrets printed
+        console.warn("TALLY_RELEASE_TOKEN is not set; release marker skipped");
+        return text("Skipped", 202);
+      }
+      try {
+        const res = await postRelease(token, marker);
+        if (!res.ok) {
+          // oxlint-disable-next-line no-console -- status only
+          console.error(`Tally release failed: HTTP ${res.status}`);
+          return text("Tally release failed", 502);
+        }
+      } catch (e) {
+        // oxlint-disable-next-line no-console -- error name only
+        console.error(
+          `Tally release failed: ${e instanceof Error ? e.name : "error"}`,
+        );
+        return text("Tally release failed", 502);
+      }
+      return text("Release recorded", 202);
     }
     if (event !== "workflow_run") {
       return text(`Ignored event: ${event ?? "none"}`, 202);
