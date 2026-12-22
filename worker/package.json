@@ -7,17 +7,17 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:unit": "vitest run",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "bun --bun oxfmt",
     "format:check": "bun --bun oxfmt --check",
-    "prepare": "cd .. && husky worker/.husky"
+    "prepr": "bash scripts/prepr.sh",
+    "prepare": "git config extensions.worktreeConfig true && git config --worktree core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.13.0",
     "@cloudflare/workers-types": "^5.20261217.1",
-    "husky": "^9.1.7",
-    "lint-staged": "^17.7.0",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "oxlint-config-sahgood": "^1.0.0",
@@ -26,11 +26,5 @@
     "vitest": "^5.1.2",
     "wrangler": "^4.176.0"
   },
-  "lint-staged": {
-    "*": "bun --bun oxfmt --no-error-on-unmatched-pattern",
-    "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}": [
-      "oxlint --fix --deny-warnings",
-      "bun --bun oxfmt"
-    ]
-  }
+  "packageManager": "bun@1.5.0"
 }
