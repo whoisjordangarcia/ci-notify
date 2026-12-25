@@ -1,6 +1,7 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
+import worker, { MAX_BODY_BYTES } from "../src/index";
 import { verifySignature } from "../src/signature";
 import { SECRET, sign } from "./helpers";
 
@@ -60,6 +61,60 @@ describe("POST /github", () => {
       "x-hub-signature-256": await sign("{}", "wrong"),
     });
     expect(bad.status).toBe(401);
+  });
+
+  it("refuses an unsigned request without reading its body", async () => {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulled += 1;
+          controller.enqueue(new Uint8Array(1024));
+          if (pulled > 50) controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const res = await worker.fetch(
+      new Request(`${ORIGIN}/github`, { method: "POST", body }),
+      env,
+    );
+    expect(res.status).toBe(401);
+    expect(pulled).toBe(0);
+  });
+
+  it("413s a body over the limit", async () => {
+    const body = "x".repeat(MAX_BODY_BYTES + 1);
+    const res = await post(body, {
+      "x-github-event": "ping",
+      "x-hub-signature-256": await sign(body),
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it("400s signed JSON that is not an object", async () => {
+    for (const event of ["workflow_run", "release"]) {
+      for (const body of ["null", "1", '"x"', "[]", "{"]) {
+        const res = await post(body, {
+          "x-github-event": event,
+          "x-hub-signature-256": await sign(body),
+        });
+        expect(res.status, `${event} ${body}`).toBe(400);
+      }
+    }
+  });
+
+  it("skips a workflow_run without a commit", async () => {
+    const body = JSON.stringify({
+      action: "requested",
+      repository: { full_name: "a/b" },
+      workflow_run: {},
+    });
+    const res = await post(body, {
+      "x-github-event": "workflow_run",
+      "x-hub-signature-256": await sign(body),
+    });
+    expect(await res.text()).toBe("Skipped");
   });
 
   it("answers a signed ping with 200", async () => {

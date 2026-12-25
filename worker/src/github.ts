@@ -47,7 +47,7 @@ export function toUpdate(
 ): Update | null {
   const run = payload.workflow_run;
   const repo = payload.repository?.full_name;
-  if (!run || !repo || !ACTIONS.has(payload.action ?? "")) {
+  if (!run?.head_sha || !repo || !ACTIONS.has(payload.action ?? "")) {
     return null;
   }
   const branch = run.head_branch ?? "";

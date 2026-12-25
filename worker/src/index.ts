@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import { parseIgnoreList, toUpdate, type WorkflowRunPayload } from "./github";
-import { verifySignature } from "./signature";
+import { looksSigned, verifySignature } from "./signature";
 import {
   postRelease,
   toReleaseMarker,
@@ -8,6 +8,36 @@ import {
 } from "./tally";
 
 export { CommitMessage } from "./commit-message";
+
+/** GitHub's `workflow_run` and `release` payloads are far below this. */
+export const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
+/** The body, or `null` as soon as it goes over the limit. */
+async function readBody(request: Request): Promise<ArrayBuffer | null> {
+  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
+    return null;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      return null;
+    }
+    chunks.push(chunk);
+  }
+  return new Blob(chunks).arrayBuffer();
+}
+
+/** The JSON object in `body`, or `null` for anything else. */
+function parseObject(body: ArrayBuffer): object | null {
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(body));
+    return typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 function text(body: string, status = 200): Response {
   return new Response(body, {
@@ -37,8 +67,14 @@ export default {
       });
     }
 
-    const body = await request.arrayBuffer();
     const signature = request.headers.get("x-hub-signature-256");
+    if (!looksSigned(signature)) {
+      return text("Bad signature", 401);
+    }
+    const body = await readBody(request);
+    if (!body) {
+      return text("Payload too large", 413);
+    }
     if (!(await verifySignature(env.GITHUB_WEBHOOK_SECRET, body, signature))) {
       return text("Bad signature", 401);
     }
@@ -48,12 +84,8 @@ export default {
       return text("pong");
     }
     if (event === "release") {
-      let payload: ReleaseWebhookPayload;
-      try {
-        payload = JSON.parse(
-          new TextDecoder().decode(body),
-        ) as ReleaseWebhookPayload;
-      } catch {
+      const payload: ReleaseWebhookPayload | null = parseObject(body);
+      if (!payload) {
         return text("Invalid JSON", 400);
       }
       const marker = toReleaseMarker(payload);
@@ -84,12 +116,8 @@ export default {
       return text(`Ignored event: ${event ?? "none"}`, 202);
     }
 
-    let payload: WorkflowRunPayload;
-    try {
-      payload = JSON.parse(
-        new TextDecoder().decode(body),
-      ) as WorkflowRunPayload;
-    } catch {
+    const payload: WorkflowRunPayload | null = parseObject(body);
+    if (!payload) {
       return text("Invalid JSON", 400);
     }
     const update = toUpdate(payload, parseIgnoreList(env.IGNORE_WORKFLOWS));

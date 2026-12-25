@@ -1,4 +1,9 @@
-const PREFIX = "sha256=";
+const HEADER = /^sha256=([\da-f]{64})$/i;
+
+/** Whether the header could be a signature at all: cheap, before reading the body. */
+export function looksSigned(header: string | null): header is string {
+  return header !== null && HEADER.test(header);
+}
 
 /**
  * Checks GitHub's `X-Hub-Signature-256` header (HMAC-SHA256 of the raw body).
@@ -9,11 +14,8 @@ export async function verifySignature(
   body: ArrayBuffer,
   header: string | null,
 ): Promise<boolean> {
-  if (!secret || !header?.startsWith(PREFIX)) {
-    return false;
-  }
-  const hex = header.slice(PREFIX.length);
-  if (!/^[\da-f]{64}$/i.test(hex)) {
+  const hex = header?.match(HEADER)?.[1];
+  if (!secret || !hex) {
     return false;
   }
   const signature = new Uint8Array(32);
