@@ -33,8 +33,9 @@ This repo is public and holds no secrets.
   each workflow's latest state, and ignores out-of-order or duplicate events by comparing run attempt,
   `updated_at` and status. Webhook requests only update storage. The DO's alarm, 2 s later, is the only code
   that talks to Discord: the first sync creates the message (`POST …?wait=true`) and later syncs edit it
-  (`PATCH …/messages/{id}`). Bursts of events collapse into one edit, a failed Discord call is retried, and a
-  429 is retried after `Retry-After`. If the message was deleted by hand, the next sync posts a new one.
+  (`PATCH …/messages/{id}`). Bursts of events collapse into one edit, a failed Discord call is retried after
+  2 s, 4 s, 8 s and so on, up to once an hour, until the storage is deleted, and a 429 is retried after
+  `Retry-After`. If the message was deleted by hand, the next sync posts a new one.
 - Colour is grey while any run is going, red as soon as any run fails, and green when everything succeeded.
   `allowed_mentions` is empty, so nobody gets pinged.
 - Noise rules: workflows listed in the `IGNORE_WORKFLOWS` var (comma list; set to

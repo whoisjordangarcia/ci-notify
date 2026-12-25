@@ -228,6 +228,77 @@ describe("one live message per commit", () => {
     expect(group?.messageId).toBe(String(nextId));
   });
 
+  it("keeps retrying, with a growing delay, while Discord is down", async () => {
+    fetchSpy
+      .mockResolvedValueOnce(new Response("", { status: 503 }))
+      .mockRejectedValueOnce(new TypeError("network"));
+    await deliver(run({ id: 1 }));
+    const nextAlarmIn = () =>
+      runInDurableObject(stub(), async (_o: CommitMessage, state) => {
+        const at = await state.storage.getAlarm();
+        return at === null ? null : at - Date.now();
+      });
+
+    expect(await runDurableObjectAlarm(stub())).toBe(true);
+    const first = await nextAlarmIn();
+    expect(await runDurableObjectAlarm(stub())).toBe(true);
+    const second = await nextAlarmIn();
+    expect(first).toBeGreaterThan(0);
+    expect(second).toBeGreaterThan(first ?? 0);
+
+    expect(await runDurableObjectAlarm(stub())).toBe(true); // Discord is back
+    expect(calls().map((c) => c.method)).toEqual(["POST", "POST", "POST"]);
+    const group = await runInDurableObject(stub(), (o: CommitMessage) =>
+      o.getGroup(),
+    );
+    expect(group?.messageId).toBe(String(nextId));
+    expect(group?.failures).toBe(0);
+  });
+
+  it("posts one message when Discord is slow to answer the first call", async () => {
+    // A hundred times faster than real: Discord creates the message at once and answers after "11 s".
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      timeout(ms / 100),
+    );
+    fetchSpy.mockImplementationOnce(
+      (_input, init) =>
+        new Promise((resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new Error("timed out"));
+          });
+          setTimeout(() => {
+            resolve(Response.json({ id: "slow" }));
+          }, 110);
+        }),
+    );
+    await deliver(run({ id: 1 }));
+    await runDurableObjectAlarm(stub());
+    await deliver(run({ id: 1, status: "completed", conclusion: "success" }));
+    await runDurableObjectAlarm(stub());
+    expect(calls().map((c) => c.method)).toEqual(["POST", "PATCH"]);
+  });
+
+  it("deletes its storage after 7 days even if Discord never answered", async () => {
+    fetchSpy.mockResolvedValue(new Response("", { status: 401 }));
+    await deliver(run({ id: 1 }));
+    await runDurableObjectAlarm(stub());
+    await runInDurableObject(stub(), (_o: CommitMessage, state) => {
+      const g = state.storage.kv.get<Group>("group");
+      if (g) {
+        state.storage.kv.put("group", {
+          ...g,
+          lastUpdate: Date.now() - RETAIN_MS - 1,
+        });
+      }
+    });
+    expect(await runDurableObjectAlarm(stub())).toBe(true);
+    expect(calls()).toHaveLength(1);
+    expect(
+      await runInDurableObject(stub(), (o: CommitMessage) => o.getGroup()),
+    ).toBeUndefined();
+  });
+
   it("deletes its storage 7 days after the last update", async () => {
     await deliver(run({ id: 1 }));
     await runDurableObjectAlarm(stub());

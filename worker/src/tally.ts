@@ -68,5 +68,7 @@ export async function postRelease(
       authorization: `Bearer ${token}`,
     },
     body: JSON.stringify(marker),
+    // GitHub gives up on a webhook after 10 s; answer it before that.
+    signal: AbortSignal.timeout(8000),
   });
 }

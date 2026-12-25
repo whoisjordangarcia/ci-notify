@@ -40,6 +40,8 @@ export interface Group {
   synced: number;
   /** Epoch ms of the last accepted change. */
   lastUpdate: number;
+  /** Discord calls failed in a row; missing on groups stored before this field. */
+  failures?: number;
 }
 
 const STATUS_RANK: Record<string, number> = {
