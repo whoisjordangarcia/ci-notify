@@ -103,6 +103,41 @@ describe("render", () => {
   });
 });
 
+describe("long text", () => {
+  const url = "https://github.com/whoisjordangarcia/tally/actions/runs/";
+
+  it("never cuts an emoji in half", () => {
+    for (let pad = 100; pad < 125; pad++) {
+      const g = group({ id: 1 });
+      g.commit.title = `${"a".repeat(pad)}${"😀".repeat(20)}`;
+      g.commit.branch = `${"b".repeat(pad + 120)}${"😀".repeat(20)}`;
+      const embed = render(g)?.embeds[0];
+      expect(embed?.title.isWellFormed()).toBe(true);
+      expect(embed?.title.length).toBeLessThanOrEqual(256);
+      expect(embed?.description.isWellFormed()).toBe(true);
+    }
+  });
+
+  it("leaves out whole lines, never half a link", () => {
+    const embed = render(
+      group(
+        ...Array.from({ length: 90 }, (_, i) => ({
+          id: i,
+          workflowId: i,
+          name: `Workflow ${i}`,
+        })),
+      ),
+    )?.embeds[0];
+    const lines = embed?.description.split("\n") ?? [];
+    expect(embed?.description.length).toBeLessThanOrEqual(4096);
+    const shown = lines.slice(1, -1);
+    expect(shown.every((l) => l.includes(`](${url}`) && l.endsWith(")"))).toBe(
+      true,
+    );
+    expect(lines.at(-1)).toBe(`… and ${90 - shown.length} more`);
+  });
+});
+
 describe("formatDuration", () => {
   it("formats seconds, minutes and hours", () => {
     expect(formatDuration(42_000)).toBe("42s");

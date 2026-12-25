@@ -50,6 +50,24 @@ const deliverRelease = async (body: unknown) => {
 };
 
 describe("GitHub release -> Tally marker", () => {
+  it("never cuts an emoji in half", () => {
+    for (const pad of ["", "a"]) {
+      const marker = toReleaseMarker(
+        payload({
+          release: {
+            tag_name: "v1",
+            name: pad + "😀".repeat(100),
+            body: pad + "😀".repeat(1500),
+          },
+        }),
+      );
+      expect(marker?.name.isWellFormed()).toBe(true);
+      expect(marker?.name.length).toBeLessThanOrEqual(120);
+      expect(marker?.description.isWellFormed()).toBe(true);
+      expect(marker?.description.length).toBeLessThanOrEqual(2000);
+    }
+  });
+
   it("posts a published release with tag, notes and timestamp to Tally", async () => {
     const res = await deliverRelease(payload());
     expect(res.status).toBe(202);
