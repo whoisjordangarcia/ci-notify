@@ -25,31 +25,28 @@ jobs:
   minutes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    env:
-      BILLING_TOKEN: ${{ secrets.BILLING_TOKEN }}
-      WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-      OWNER: ${{ github.repository_owner }}
-      INCLUDED_MINUTES: ${{ vars.INCLUDED_MINUTES || '2000' }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Fetch this month's usage
         id: usage
+        env:
+          BILLING_TOKEN: ${{ secrets.BILLING_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          INCLUDED_MINUTES: ${{ vars.INCLUDED_MINUTES || '2000' }}
         run: |
           echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
-          if [ -z "$BILLING_TOKEN" ] || [ -z "$WEBHOOK_URL" ]; then
-            echo "::warning title=Actions minutes::BILLING_TOKEN or DISCORD_WEBHOOK_URL secret is not set; nothing to do."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          # Fail, don't skip: a green run would look like "usage is fine". GitHub emails the owner about failed runs.
+          if [ -z "$BILLING_TOKEN" ]; then
+            echo "::error title=Actions minutes::BILLING_TOKEN secret is not set."
+            exit 1
           fi
           if ! m=$(bash scripts/minutes.sh); then
-            echo "::warning title=Actions minutes::Billing API call failed (check the BILLING_TOKEN PAT has Plan: read and has not expired)."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error title=Actions minutes::Billing API call failed (check the BILLING_TOKEN PAT has Plan: read and has not expired)."
+            exit 1
           fi
           echo "Usage: $m"
           {
-            echo "ok=true"
             echo "used=$(jq -r .used <<<"$m")"
             echo "raw=$(jq -r .raw <<<"$m")"
             echo "included=$(jq -r .included <<<"$m")"
@@ -57,7 +54,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Restore thresholds already alerted this month
-        if: steps.usage.outputs.ok == 'true'
         uses: actions/cache/restore@v6
         with:
           path: .minutes-state
@@ -66,7 +62,6 @@ jobs:
 
       - name: Decide what to post
         id: decide
-        if: steps.usage.outputs.ok == 'true'
         env:
           PCT: ${{ steps.usage.outputs.pct }}
           FORCE_SUMMARY: ${{ github.event_name == 'workflow_dispatch' && inputs.summary }}
@@ -88,6 +83,7 @@ jobs:
       - name: Post to Discord
         if: steps.decide.outputs.alert == 'true' || steps.decide.outputs.summary == 'true'
         env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           ALERT: ${{ steps.decide.outputs.alert }}
           CROSSED: ${{ steps.decide.outputs.crossed }}
           USED: ${{ steps.usage.outputs.used }}
