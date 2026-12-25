@@ -67,8 +67,8 @@ bun run deploy           # wrangler deploy → ci.sahgood.com (custom domain; wo
 
 Secrets (`wrangler secret put`, never printed): `GITHUB_WEBHOOK_SECRET` (the file above),
 `TALLY_RELEASE_TOKEN` (the same value as Tally's `RELEASE_TOKEN`, from `~/.config/tally/release-token`), and
-`DISCORD_WEBHOOK_URL`, piped from `gh variable get DISCORD_WEBHOOK_URL -R whoisjordangarcia/sahgoodgroup | tr -d '\n' |
-bunx wrangler secret put DISCORD_WEBHOOK_URL`. After you rotate the Discord webhook, put the new one there.
+`DISCORD_WEBHOOK_URL`: `bunx wrangler secret put DISCORD_WEBHOOK_URL`, then paste the webhook at the prompt. After you
+rotate the Discord webhook, put the new one there and in this repo's `DISCORD_WEBHOOK_URL` secret.
 
 Every Discord sync writes a log line with its message id
 (`{"discord":"create"|"edit"|"delete","repo",...,"messageId"}`); `bunx wrangler tail ci-notify` shows them.
@@ -128,7 +128,7 @@ Optional variable on this repo: `INCLUDED_MINUTES` (default `2000`).
 **Secret** (per repo, optional): `BILLING_TOKEN` — a fine-grained PAT:
 
 1. <https://github.com/settings/personal-access-tokens/new> — Token name `ci-notify billing`, an expiration you
-   will remember (the minutes workflow warns when calls start failing), **Resource owner: whoisjordangarcia**.
+   will remember (the minutes workflow fails, and GitHub emails you, when calls start failing), **Resource owner: whoisjordangarcia**.
 2. **Repository access: Public repositories (read-only)** (or none). **Account permissions → Plan: Read-only.**
    Nothing else.
 3. Store it in every repo that uses the action, and here (the minutes workflow needs it):
