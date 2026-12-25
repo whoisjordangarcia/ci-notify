@@ -4,6 +4,13 @@ export type SyncResult =
   | { ok: true; messageId: string | null }
   | { ok: false; retryAfterMs: number };
 
+/** Without a limit, one hung connection would hold the alarm open. */
+const TIMEOUT_MS = 10_000;
+
+function send(url: URL, init: RequestInit): Promise<Response> {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+}
+
 function endpoint(webhookUrl: string, messageId?: string): URL {
   const url = new URL(webhookUrl);
   url.pathname = url.pathname.replace(/\/$/, "");
@@ -20,9 +27,11 @@ function retryAfter(res: Response): number {
   );
 }
 
-/** Errors never include the webhook URL (it is a credential). */
-function failure(method: string, res: Response): Error {
-  return new Error(`Discord ${method} failed: HTTP ${res.status}`);
+/** Its message is safe to log: never the webhook URL, which is a credential. */
+export class DiscordError extends Error {}
+
+function failure(method: string, res: Response): DiscordError {
+  return new DiscordError(`Discord ${method} failed: HTTP ${res.status}`);
 }
 
 /**
@@ -36,7 +45,7 @@ export async function syncMessage(
 ): Promise<SyncResult> {
   if (!message) {
     if (messageId) {
-      const res = await fetch(endpoint(webhookUrl, messageId), {
+      const res = await send(endpoint(webhookUrl, messageId), {
         method: "DELETE",
       });
       if (res.status === 429) {
@@ -52,7 +61,7 @@ export async function syncMessage(
   const body = JSON.stringify(message);
   const headers = { "content-type": "application/json" };
   if (messageId) {
-    const res = await fetch(endpoint(webhookUrl, messageId), {
+    const res = await send(endpoint(webhookUrl, messageId), {
       method: "PATCH",
       headers,
       body,
@@ -71,7 +80,7 @@ export async function syncMessage(
 
   const url = endpoint(webhookUrl);
   url.searchParams.set("wait", "true");
-  const res = await fetch(url, { method: "POST", headers, body });
+  const res = await send(url, { method: "POST", headers, body });
   if (res.status === 429) {
     return { ok: false, retryAfterMs: retryAfter(res) };
   }
@@ -80,7 +89,7 @@ export async function syncMessage(
   }
   const created: { id?: string } = await res.json();
   if (!created.id) {
-    throw new Error("Discord POST returned no message id");
+    throw new DiscordError("Discord POST returned no message id");
   }
   return { ok: true, messageId: created.id };
 }
