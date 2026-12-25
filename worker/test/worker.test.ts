@@ -255,6 +255,30 @@ describe("one live message per commit", () => {
     expect(group?.failures).toBe(0);
   });
 
+  it("posts one message when Discord is slow to answer the first call", async () => {
+    // A hundred times faster than real: Discord creates the message at once and answers after "11 s".
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      timeout(ms / 100),
+    );
+    fetchSpy.mockImplementationOnce(
+      (_input, init) =>
+        new Promise((resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new Error("timed out"));
+          });
+          setTimeout(() => {
+            resolve(Response.json({ id: "slow" }));
+          }, 110);
+        }),
+    );
+    await deliver(run({ id: 1 }));
+    await runDurableObjectAlarm(stub());
+    await deliver(run({ id: 1, status: "completed", conclusion: "success" }));
+    await runDurableObjectAlarm(stub());
+    expect(calls().map((c) => c.method)).toEqual(["POST", "PATCH"]);
+  });
+
   it("deletes its storage after 7 days even if Discord never answered", async () => {
     fetchSpy.mockResolvedValue(new Response("", { status: 401 }));
     await deliver(run({ id: 1 }));

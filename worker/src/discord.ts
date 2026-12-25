@@ -6,9 +6,15 @@ export type SyncResult =
 
 /** Without a limit, one hung connection would hold the alarm open. */
 const TIMEOUT_MS = 10_000;
+/** Longer: a create that is cut off may still have worked, and its retry posts a second message. */
+const CREATE_TIMEOUT_MS = 60_000;
 
-function send(url: URL, init: RequestInit): Promise<Response> {
-  return fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+function send(
+  url: URL,
+  init: RequestInit,
+  timeoutMs = TIMEOUT_MS,
+): Promise<Response> {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 function endpoint(webhookUrl: string, messageId?: string): URL {
@@ -80,7 +86,11 @@ export async function syncMessage(
 
   const url = endpoint(webhookUrl);
   url.searchParams.set("wait", "true");
-  const res = await send(url, { method: "POST", headers, body });
+  const res = await send(
+    url,
+    { method: "POST", headers, body },
+    CREATE_TIMEOUT_MS,
+  );
   if (res.status === 429) {
     return { ok: false, retryAfterMs: retryAfter(res) };
   }
