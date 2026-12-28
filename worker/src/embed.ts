@@ -1,4 +1,8 @@
 import type { Group, RunState } from "./state";
+import { cut } from "./text";
+
+/** Discord's limit for an embed description. */
+const MAX_DESCRIPTION = 4096;
 
 export const COLORS = {
   running: 0x95_a5_a6,
@@ -40,7 +44,7 @@ function escapeMarkdown(text: string): string {
 }
 
 function truncate(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return text.length > max ? `${cut(text, max - 1)}…` : text;
 }
 
 export function formatDuration(ms: number): string {
@@ -98,6 +102,25 @@ const OVERALL: Record<Overall, { icon: string; color: number }> = {
   neutral: { icon: "⚪", color: COLORS.running },
 };
 
+/** Joins lines up to Discord's limit; a cut-off link would show as raw text. */
+function describeRuns(head: string, lines: string[]): string {
+  const full = [head, ...lines].join("\n");
+  if (full.length <= MAX_DESCRIPTION) {
+    return full;
+  }
+  const room = MAX_DESCRIPTION - "\n… and 9999 more".length;
+  let text = cut(head, room);
+  let shown = 0;
+  for (const line of lines) {
+    if (text.length + 1 + line.length > room) {
+      break;
+    }
+    text += `\n${line}`;
+    shown += 1;
+  }
+  return `${text}\n… and ${lines.length - shown} more`;
+}
+
 /**
  * The Discord message for a commit, or `null` when no message should exist
  * (every run finished as skipped or cancelled, and nothing was merged).
@@ -151,7 +174,7 @@ export function render(group: Group): DiscordMessage | null {
       {
         title: `${icon} ${truncate(`${repoName} · ${commit.branch || sha}`, 230)}${merged ? " · merged" : ""}`,
         url: commit.prUrl ?? commit.commitUrl,
-        description: truncate([head, ...lines].join("\n"), 4096),
+        description: describeRuns(head, lines),
         color,
       },
     ],

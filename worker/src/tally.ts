@@ -1,3 +1,5 @@
+import { cut } from "./text";
+
 /** GitHub Release published -> a dated Tally release marker for the matching site. */
 
 const SITE_IDS: Record<string, string> = {
@@ -44,10 +46,11 @@ export function toReleaseMarker(
   const title = (rel.name ?? "").trim();
   const base = tag || title;
   if (!base) return null;
-  const name = (
-    tag && title && title !== tag ? `${tag} · ${title}` : base
-  ).slice(0, 120);
-  const description = (rel.body ?? "").trim().slice(0, 2000);
+  const name = cut(
+    tag && title && title !== tag ? `${tag} · ${title}` : base,
+    120,
+  );
+  const description = cut((rel.body ?? "").trim(), 2000);
   const parsed = rel.published_at ? Date.parse(rel.published_at) : Number.NaN;
   return {
     site,
