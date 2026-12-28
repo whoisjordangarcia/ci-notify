@@ -24,15 +24,32 @@ export interface RunState {
   updatedAt: string;
 }
 
-export interface Update {
+/** The pull request this commit was the head of when it was merged. */
+export interface Merged {
+  number: number;
+  url: string;
+  /** The branch it went into, and who merged it ("" when unknown). */
+  into: string;
+  by: string;
+}
+
+/** A workflow's new state. */
+export interface RunUpdate {
   commit: CommitInfo;
   run: RunState;
 }
+/** The merge of the commit's pull request. */
+export interface MergedUpdate {
+  commit: CommitInfo;
+  merged: Merged;
+}
+export type Update = RunUpdate | MergedUpdate;
 
 /** Everything one Durable Object (one repo + commit) stores. */
 export interface Group {
   commit: CommitInfo;
   runs: Record<string, RunState>;
+  merged?: Merged;
   messageId: string | null;
   /** Bumped on every accepted change. */
   version: number;
@@ -80,12 +97,16 @@ export function merge(
   update: Update,
   now: number,
 ): { group: Group; changed: boolean } {
+  const change =
+    "run" in update
+      ? { runs: { ...prev?.runs, [update.run.key]: update.run } }
+      : { runs: { ...prev?.runs }, merged: update.merged };
   if (!prev) {
     return {
       changed: true,
       group: {
         commit: update.commit,
-        runs: { [update.run.key]: update.run },
+        ...change,
         messageId: null,
         version: 1,
         synced: 0,
@@ -93,8 +114,12 @@ export function merge(
       },
     };
   }
-  const existing = prev.runs[update.run.key];
-  if (existing && !isNewer(existing, update.run)) {
+  if ("run" in update) {
+    const existing = prev.runs[update.run.key];
+    if (existing && !isNewer(existing, update.run)) {
+      return { group: prev, changed: false };
+    }
+  } else if (prev.merged) {
     return { group: prev, changed: false };
   }
   return {
@@ -107,11 +132,11 @@ export function merge(
         title: prev.commit.title || update.commit.title,
         author: prev.commit.author || update.commit.author,
         branch:
-          update.run.event === "push"
+          "run" in update && update.run.event === "push"
             ? update.commit.branch
             : prev.commit.branch,
       },
-      runs: { ...prev.runs, [update.run.key]: update.run },
+      ...change,
       version: prev.version + 1,
       lastUpdate: now,
     },

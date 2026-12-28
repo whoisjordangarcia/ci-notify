@@ -93,7 +93,7 @@ describe("POST /github", () => {
   });
 
   it("400s signed JSON that is not an object", async () => {
-    for (const event of ["workflow_run", "release"]) {
+    for (const event of ["workflow_run", "pull_request", "release"]) {
       for (const body of ["null", "1", '"x"', "[]", "{"]) {
         const res = await post(body, {
           "x-github-event": event,
@@ -112,6 +112,19 @@ describe("POST /github", () => {
     });
     const res = await post(body, {
       "x-github-event": "workflow_run",
+      "x-hub-signature-256": await sign(body),
+    });
+    expect(await res.text()).toBe("Skipped");
+  });
+
+  it("skips a merged pull request without a commit", async () => {
+    const body = JSON.stringify({
+      action: "closed",
+      repository: { full_name: "a/b" },
+      pull_request: { merged: true },
+    });
+    const res = await post(body, {
+      "x-github-event": "pull_request",
       "x-hub-signature-256": await sign(body),
     });
     expect(await res.text()).toBe("Skipped");

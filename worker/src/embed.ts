@@ -4,6 +4,8 @@ export const COLORS = {
   running: 0x95_a5_a6,
   success: 0x2e_cc_71,
   failure: 0xe7_4c_3c,
+  /** GitHub's own purple for a merged pull request. */
+  merged: 0x89_57_e5,
 } as const;
 
 const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
@@ -98,14 +100,17 @@ const OVERALL: Record<Overall, { icon: string; color: number }> = {
 
 /**
  * The Discord message for a commit, or `null` when no message should exist
- * (every run finished as skipped or cancelled).
+ * (every run finished as skipped or cancelled, and nothing was merged).
+ * A merge gives the message its colour; the lines still say how each run went.
  */
 export function render(group: Group): DiscordMessage | null {
   const runs = Object.values(group.runs).toSorted(
     (a, b) => a.name.localeCompare(b.name) || a.event.localeCompare(b.event),
   );
+  const { commit, merged } = group;
   // Also true for no runs at all.
   if (
+    !merged &&
     runs.every((r) => r.status === "completed" && QUIET.has(r.conclusion ?? ""))
   ) {
     return null;
@@ -123,8 +128,9 @@ export function render(group: Group): DiscordMessage | null {
     ),
   );
 
-  const { commit } = group;
-  const { icon, color } = OVERALL[overall(runs)];
+  const { icon, color } = merged
+    ? { icon: "🟣", color: COLORS.merged }
+    : OVERALL[overall(runs)];
   const repoName = commit.repo.split("/").pop() ?? commit.repo;
   const sha = commit.sha.slice(0, 7);
   let head = `[\`${sha}\`](${commit.commitUrl})`;
@@ -134,10 +140,16 @@ export function render(group: Group): DiscordMessage | null {
   if (commit.author) {
     head += ` — ${escapeMarkdown(commit.author)}`;
   }
+  if (merged) {
+    const by = merged.by ? ` by ${escapeMarkdown(merged.by)}` : "";
+    lines.unshift(
+      `🟣 Merged [#${merged.number}](${merged.url}) into ${escapeMarkdown(merged.into)}${by}`,
+    );
+  }
   return {
     embeds: [
       {
-        title: truncate(`${icon} ${repoName} · ${commit.branch || sha}`, 256),
+        title: `${icon} ${truncate(`${repoName} · ${commit.branch || sha}`, 230)}${merged ? " · merged" : ""}`,
         url: commit.prUrl ?? commit.commitUrl,
         description: truncate([head, ...lines].join("\n"), 4096),
         color,

@@ -25,8 +25,8 @@ This repo is public and holds no secrets.
 ```
 
 - `POST /github` checks `X-Hub-Signature-256` (HMAC-SHA256) against `GITHUB_WEBHOOK_SECRET` and returns 401 if
-  it doesn't match. It accepts `workflow_run` events (`requested`, `in_progress`, `completed`) and answers
-  `ping` with 200.
+  it doesn't match. It accepts `workflow_run` events (`requested`, `in_progress`, `completed`) and
+  `pull_request` events (only a merge counts), and answers `ping` with 200.
 - Events are grouped by **repo + head SHA**, so the push-triggered and PR-triggered runs of one commit share a
   message (a workflow that ran for both events gets a second line, `CI · PR`).
 - There is one SQLite-backed Durable Object per commit (`CommitMessage`). It stores the Discord message id and
@@ -36,6 +36,7 @@ This repo is public and holds no secrets.
   (`PATCH …/messages/{id}`). Bursts of events collapse into one edit, a failed Discord call is retried, and a
   429 is retried after `Retry-After`. If the message was deleted by hand, the next sync posts a new one.
 - Colour is grey while any run is going, red as soon as any run fails, and green when everything succeeded.
+  Once the pull request is merged it is purple, with a "Merged #9 into main" line; the lines still say how each run went.
   `allowed_mentions` is empty, so nobody gets pinged.
 - Noise rules: workflows listed in the `IGNORE_WORKFLOWS` var (comma list; set to
   `Actions minutes,Dependabot Updates`) are dropped, as are events for `dependabot/**` branches. If every run of
@@ -48,7 +49,7 @@ The webhook secret is in `~/.config/ci-notify/github-webhook-secret` (chmod 600)
 
 ```sh
 jq -n --arg s "$(tr -d '\n' < ~/.config/ci-notify/github-webhook-secret)" \
-  '{name:"web",events:["workflow_run","release"],config:{url:"https://ci.sahgood.com/github",content_type:"json",secret:$s}}' |
+  '{name:"web",events:["workflow_run","pull_request","release"],config:{url:"https://ci.sahgood.com/github",content_type:"json",secret:$s}}' |
   gh api -X POST repos/whoisjordangarcia/<repo>/hooks --input -
 ```
 

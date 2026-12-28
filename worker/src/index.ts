@@ -1,5 +1,11 @@
 import type { Env } from "./env";
-import { parseIgnoreList, toUpdate, type WorkflowRunPayload } from "./github";
+import {
+  parseIgnoreList,
+  toMergedUpdate,
+  toUpdate,
+  type PullRequestPayload,
+  type WorkflowRunPayload,
+} from "./github";
 import { looksSigned, verifySignature } from "./signature";
 import {
   postRelease,
@@ -9,7 +15,7 @@ import {
 
 export { CommitMessage } from "./commit-message";
 
-/** GitHub's `workflow_run` and `release` payloads are far below this. */
+/** GitHub's `workflow_run`, `pull_request` and `release` payloads are far below this. */
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 /** The body, or `null` as soon as it goes over the limit. */
@@ -112,15 +118,19 @@ export default {
       }
       return text("Release recorded", 202);
     }
-    if (event !== "workflow_run") {
+    if (event !== "workflow_run" && event !== "pull_request") {
       return text(`Ignored event: ${event ?? "none"}`, 202);
     }
 
-    const payload: WorkflowRunPayload | null = parseObject(body);
+    const payload: (WorkflowRunPayload & PullRequestPayload) | null =
+      parseObject(body);
     if (!payload) {
       return text("Invalid JSON", 400);
     }
-    const update = toUpdate(payload, parseIgnoreList(env.IGNORE_WORKFLOWS));
+    const update =
+      event === "pull_request"
+        ? toMergedUpdate(payload)
+        : toUpdate(payload, parseIgnoreList(env.IGNORE_WORKFLOWS));
     if (!update) {
       return text("Skipped", 202);
     }

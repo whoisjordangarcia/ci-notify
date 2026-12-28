@@ -15,10 +15,10 @@ import {
 } from "vitest";
 
 import { RETAIN_MS, type CommitMessage } from "../src/commit-message";
-import type { WorkflowRunPayload } from "../src/github";
+import type { PullRequestPayload, WorkflowRunPayload } from "../src/github";
 import { groupKey } from "../src/index";
 import type { Group } from "../src/state";
-import { SHA, sign, workflowRun } from "./helpers";
+import { pullRequest, SHA, sign, workflowRun } from "./helpers";
 
 const WEBHOOK = "https://discord.test/api/webhooks/1/token";
 // Durable Object storage persists across tests in a file, so each test uses its own commit.
@@ -29,14 +29,17 @@ const stub = () =>
 const run = (options: Parameters<typeof workflowRun>[0] = {}) =>
   workflowRun({ sha, ...options });
 
-async function deliver(payload: WorkflowRunPayload): Promise<Response> {
+async function deliver(
+  payload: WorkflowRunPayload | PullRequestPayload,
+): Promise<Response> {
   const body = JSON.stringify(payload);
   return exports.default.fetch("https://ci.sahgood.com/github", {
     method: "POST",
     body,
     headers: {
       "content-type": "application/json",
-      "x-github-event": "workflow_run",
+      "x-github-event":
+        "pull_request" in payload ? "pull_request" : "workflow_run",
       "x-hub-signature-256": await sign(body),
     },
   });
@@ -147,6 +150,17 @@ describe("one live message per commit", () => {
         groupKey("whoisjordangarcia/tally", sha),
       ).toString(),
     );
+  });
+
+  it("edits the pull request's message when it is merged", async () => {
+    await deliver(run({ event: "pull_request", branch: "feat/x", pr: 9 }));
+    await runDurableObjectAlarm(stub());
+    const closed = await deliver(pullRequest({ sha, merged: false }));
+    expect(await closed.text()).toBe("Skipped");
+    expect(await (await deliver(pullRequest({ sha }))).text()).toBe("Updated");
+    await runDurableObjectAlarm(stub());
+    expect(calls().map((c) => c.method)).toEqual(["POST", "PATCH"]);
+    expect(calls()[1]?.body?.embeds[0]?.color).toBe(0x89_57_e5);
   });
 
   it("does not touch Discord for stale, ignored or dependabot events", async () => {
