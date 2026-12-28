@@ -1,4 +1,4 @@
-import type { WorkflowRunPayload } from "../src/github";
+import type { PullRequestPayload, WorkflowRunPayload } from "../src/github";
 
 export const SECRET = "test-webhook-secret";
 export const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -63,6 +63,33 @@ export function workflowRun(options: RunOptions = {}): WorkflowRunPayload {
         message: "feat: live CI message\n\nLonger body.",
         author: { name: "Jordan Garcia" },
       },
+    },
+  };
+}
+
+export function pullRequest(
+  options: {
+    action?: string;
+    merged?: boolean;
+    branch?: string;
+    sha?: string;
+  } = {},
+): PullRequestPayload {
+  return {
+    action: options.action ?? "closed",
+    repository: {
+      full_name: "whoisjordangarcia/tally",
+      html_url: "https://github.com/whoisjordangarcia/tally",
+    },
+    pull_request: {
+      number: 9,
+      title: "feat: purple",
+      html_url: "https://github.com/whoisjordangarcia/tally/pull/9",
+      merged: options.merged ?? true,
+      merged_by: { login: "whoisjordangarcia" },
+      user: { login: "whoisjordangarcia" },
+      head: { ref: options.branch ?? "feat/x", sha: options.sha ?? SHA },
+      base: { ref: "main" },
     },
   };
 }

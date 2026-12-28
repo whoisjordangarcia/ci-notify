@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { parseIgnoreList, toUpdate } from "../src/github";
+import { parseIgnoreList, toMergedUpdate, toUpdate } from "../src/github";
 import { groupKey } from "../src/index";
-import { isNewer, merge, type Update } from "../src/state";
-import { workflowRun } from "./helpers";
+import { isNewer, merge, type RunUpdate } from "../src/state";
+import { pullRequest, workflowRun } from "./helpers";
 
 const ignored = parseIgnoreList(undefined);
-const update = (...args: Parameters<typeof workflowRun>): Update => {
+const update = (...args: Parameters<typeof workflowRun>): RunUpdate => {
   const u = toUpdate(workflowRun(...args), ignored);
   if (!u) {
     throw new Error("expected an update");
@@ -36,6 +36,29 @@ describe("toUpdate", () => {
       "https://github.com/whoisjordangarcia/tally/pull/7",
     );
     expect(u.run.key).toBe("1:pull_request");
+  });
+});
+
+describe("toMergedUpdate", () => {
+  it("takes merged pull requests only", () => {
+    expect(toMergedUpdate(pullRequest())?.commit.sha).toBe(update().commit.sha);
+    expect(toMergedUpdate(pullRequest({ merged: false }))).toBeNull();
+    expect(toMergedUpdate(pullRequest({ action: "opened" }))).toBeNull();
+    expect(
+      toMergedUpdate(pullRequest({ branch: "dependabot/npm/foo" })),
+    ).toBeNull();
+  });
+
+  it("stays merged through later runs and is said once", () => {
+    const merged = toMergedUpdate(pullRequest());
+    if (!merged) {
+      throw new Error("expected an update");
+    }
+    const first = merge(undefined, merged, 1).group;
+    expect(merge(first, merged, 2).changed).toBe(false);
+    const { group } = merge(first, update(), 3);
+    expect(group.merged?.number).toBe(9);
+    expect(Object.keys(group.runs)).toEqual(["1:push"]);
   });
 });
 

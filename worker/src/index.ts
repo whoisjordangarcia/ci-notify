@@ -1,5 +1,11 @@
 import type { Env } from "./env";
-import { parseIgnoreList, toUpdate, type WorkflowRunPayload } from "./github";
+import {
+  parseIgnoreList,
+  toMergedUpdate,
+  toUpdate,
+  type PullRequestPayload,
+  type WorkflowRunPayload,
+} from "./github";
 import { verifySignature } from "./signature";
 import {
   postRelease,
@@ -80,19 +86,20 @@ export default {
       }
       return text("Release recorded", 202);
     }
-    if (event !== "workflow_run") {
+    if (event !== "workflow_run" && event !== "pull_request") {
       return text(`Ignored event: ${event ?? "none"}`, 202);
     }
 
-    let payload: WorkflowRunPayload;
+    let payload: WorkflowRunPayload & PullRequestPayload;
     try {
-      payload = JSON.parse(
-        new TextDecoder().decode(body),
-      ) as WorkflowRunPayload;
+      payload = JSON.parse(new TextDecoder().decode(body)) as typeof payload;
     } catch {
       return text("Invalid JSON", 400);
     }
-    const update = toUpdate(payload, parseIgnoreList(env.IGNORE_WORKFLOWS));
+    const update =
+      event === "pull_request"
+        ? toMergedUpdate(payload)
+        : toUpdate(payload, parseIgnoreList(env.IGNORE_WORKFLOWS));
     if (!update) {
       return text("Skipped", 202);
     }

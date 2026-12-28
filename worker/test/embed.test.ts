@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { COLORS, formatDuration, render } from "../src/embed";
-import { parseIgnoreList, toUpdate } from "../src/github";
+import { parseIgnoreList, toMergedUpdate, toUpdate } from "../src/github";
 import { merge, type Group } from "../src/state";
-import { workflowRun } from "./helpers";
+import { pullRequest, workflowRun } from "./helpers";
 
 type RunArgs = Parameters<typeof workflowRun>[0];
 
@@ -92,6 +92,30 @@ describe("render", () => {
         ),
       ),
     ).toBeNull();
+  });
+
+  it("turns purple and says so when the pull request is merged", () => {
+    const u = toMergedUpdate(pullRequest());
+    if (!u) {
+      throw new Error("expected an update");
+    }
+    const failed = {
+      ...ok,
+      conclusion: "failure",
+      event: "pull_request",
+      branch: "feat/x",
+    };
+    const embed = render(merge(group(failed), u, 0).group)?.embeds[0];
+    expect(embed?.color).toBe(COLORS.merged);
+    expect(embed?.title).toBe("🟣 tally · feat/x · merged");
+    expect(embed?.description).toContain(
+      "🟣 Merged [#9](https://github.com/whoisjordangarcia/tally/pull/9) into main by whoisjordangarcia",
+    );
+    expect(embed?.description).toContain("❌ [CI]");
+    // No CI at all, or its message long gone: the merge still gets one.
+    expect(render(merge(undefined, u, 0).group)?.embeds[0]?.color).toBe(
+      COLORS.merged,
+    );
   });
 
   it("never pings anyone and escapes markdown in names", () => {

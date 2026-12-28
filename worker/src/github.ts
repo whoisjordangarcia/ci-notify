@@ -1,4 +1,4 @@
-import type { CommitInfo, RunState, Update } from "./state";
+import type { CommitInfo, MergedUpdate, RunState, RunUpdate } from "./state";
 
 /** The parts of a `workflow_run` webhook payload this Worker reads. */
 export interface WorkflowRunPayload {
@@ -27,6 +27,22 @@ export interface WorkflowRunPayload {
   };
 }
 
+/** The parts of a `pull_request` webhook payload this Worker reads. */
+export interface PullRequestPayload {
+  action?: string;
+  repository?: { full_name?: string; html_url?: string };
+  pull_request?: {
+    number: number;
+    title: string;
+    html_url: string;
+    merged?: boolean;
+    merged_by?: { login?: string } | null;
+    user?: { login?: string } | null;
+    head: { ref: string; sha: string };
+    base: { ref: string };
+  };
+}
+
 const ACTIONS = new Set(["requested", "in_progress", "completed"]);
 
 export const DEFAULT_IGNORED = "Actions minutes";
@@ -44,7 +60,7 @@ export function parseIgnoreList(value: string | undefined): Set<string> {
 export function toUpdate(
   payload: WorkflowRunPayload,
   ignored: Set<string>,
-): Update | null {
+): RunUpdate | null {
   const run = payload.workflow_run;
   const repo = payload.repository?.full_name;
   if (!run || !repo || !ACTIONS.has(payload.action ?? "")) {
@@ -82,4 +98,36 @@ export function toUpdate(
     updatedAt: run.updated_at,
   };
   return { commit, run: state };
+}
+
+/** A merged pull request as an update of its head commit, or `null` for any other pull request event. */
+export function toMergedUpdate(
+  payload: PullRequestPayload,
+): MergedUpdate | null {
+  const pr = payload.pull_request;
+  const repo = payload.repository?.full_name;
+  if (!pr?.merged || !repo || payload.action !== "closed") {
+    return null;
+  }
+  if (pr.head.ref.startsWith("dependabot/")) {
+    return null;
+  }
+  const repoUrl = payload.repository?.html_url ?? `https://github.com/${repo}`;
+  return {
+    commit: {
+      repo,
+      sha: pr.head.sha,
+      branch: pr.head.ref,
+      title: pr.title,
+      author: pr.user?.login ?? "",
+      commitUrl: `${repoUrl}/commit/${pr.head.sha}`,
+      prUrl: pr.html_url,
+    },
+    merged: {
+      number: pr.number,
+      url: pr.html_url,
+      into: pr.base.ref,
+      by: pr.merged_by?.login ?? "",
+    },
+  };
 }
