@@ -8,4 +8,6 @@ export interface Env {
   TALLY_RELEASE_TOKEN?: string;
   /** Comma list of workflow names to ignore. */
   IGNORE_WORKFLOWS?: string;
+  /** Clearer names for Cloudflare builds, by the name GitHub gives them. */
+  BUILD_LABELS?: Record<string, string>;
 }

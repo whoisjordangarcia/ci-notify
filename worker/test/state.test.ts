@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { parseIgnoreList, toMergedUpdate, toUpdate } from "../src/github";
+import {
+  parseIgnoreList,
+  toCheckUpdate,
+  toMergedUpdate,
+  toUpdate,
+} from "../src/github";
 import { groupKey } from "../src/index";
 import { isNewer, merge, type RunUpdate } from "../src/state";
-import { pullRequest, workflowRun } from "./helpers";
+import { checkRun, pullRequest, workflowRun } from "./helpers";
 
 const ignored = parseIgnoreList(undefined);
 const update = (...args: Parameters<typeof workflowRun>): RunUpdate => {
@@ -36,6 +41,18 @@ describe("toUpdate", () => {
       "https://github.com/whoisjordangarcia/tally/pull/7",
     );
     expect(u.run.key).toBe("1:pull_request");
+  });
+});
+
+describe("toCheckUpdate", () => {
+  it("shows a build under its own label, or its name without one", () => {
+    const labels = { "Workers Builds: tally-ci": "Browser tests" };
+    const labelled = toCheckUpdate(checkRun(), ignored, labels);
+    expect(labelled?.run.name).toBe("Browser tests");
+    expect(labelled?.run.key).toBe("check:Workers Builds: tally-ci");
+    expect(toCheckUpdate(checkRun(), ignored)?.run.name).toBe(
+      "Workers Builds: tally-ci",
+    );
   });
 });
 

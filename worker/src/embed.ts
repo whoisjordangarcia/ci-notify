@@ -72,6 +72,13 @@ function runLine(run: RunState, label: string): string {
   return line;
 }
 
+/** Which runs failed. A repeat of a run counts as another one. */
+export function failedRuns(group: Group): string[] {
+  return Object.values(group.runs)
+    .filter((r) => r.status === "completed" && FAILED.has(r.conclusion ?? ""))
+    .map((r) => `${r.key}:${r.runId}:${r.attempt}`);
+}
+
 type Overall = "running" | "success" | "failure" | "neutral";
 
 function overall(runs: RunState[]): Overall {

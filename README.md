@@ -40,7 +40,10 @@ This repo is public and holds no secrets.
   429 is retried after `Retry-After`. If the message was deleted by hand, the next sync posts a new one.
 - Colour is grey while any run is going, red as soon as any run fails, and green when everything succeeded.
   Once the pull request is merged it is purple, with a "Merged #9 into main" line; the lines still say how each run went.
-  `allowed_mentions` is empty, so nobody gets pinged.
+  `allowed_mentions` is empty, so nobody gets mentioned.
+- Discord does not alert for an edit, so when a run fails the message is posted again as a new one and the old one is
+  deleted. This happens once per failed run; a repeat that fails too is posted again.
+- `BUILD_LABELS` in `worker/wrangler.jsonc` gives a Cloudflare build a clearer name than "Workers Builds: …".
 - Noise rules: workflows listed in the `IGNORE_WORKFLOWS` var (comma list; set to
   `Actions minutes,Dependabot Updates`) are dropped, as are events for `dependabot/**` branches. If every run of
   a commit ends up skipped or cancelled, the message is deleted.

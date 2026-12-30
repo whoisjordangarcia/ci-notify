@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { syncMessage } from "./discord";
-import { render } from "./embed";
+import { failedRuns, render } from "./embed";
 import type { Env } from "./env";
 import { merge, type Group, type Update } from "./state";
 
@@ -16,6 +16,9 @@ const KEY = "group";
  * One instance per repo + commit SHA. Webhook events only update storage and
  * schedule the alarm; the alarm is the only code that talks to Discord, so
  * there is never more than one message per commit and failures are retried.
+ *
+ * Discord does not alert for an edit, so a run that fails is posted as a new
+ * message. The next alarm deletes the one it replaced.
  */
 export class CommitMessage extends DurableObject<Env> {
   async update(update: Update): Promise<boolean> {
@@ -36,18 +39,39 @@ export class CommitMessage extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     const { storage } = this.ctx;
-    const group = storage.kv.get<Group>(KEY);
+    let group = storage.kv.get<Group>(KEY);
     if (!group) {
       await storage.deleteAll();
       return;
     }
 
-    if (group.synced < group.version) {
-      const { version } = group;
+    if (group.replacedId) {
       const result = await syncMessage(
         this.env.DISCORD_WEBHOOK_URL,
-        group.messageId,
-        render(group),
+        group.replacedId,
+        null,
+      );
+      if (!result.ok) {
+        await storage.setAlarm(Date.now() + result.retryAfterMs);
+        return;
+      }
+      group = { ...(storage.kv.get<Group>(KEY) ?? group), replacedId: null };
+      storage.kv.put(KEY, group);
+    }
+
+    if (group.synced < group.version) {
+      const { version } = group;
+      const message = render(group);
+      const failed = failedRuns(group);
+      const known = new Set(group.alerted);
+      const replace =
+        message !== null &&
+        group.messageId !== null &&
+        failed.some((run) => !known.has(run));
+      const result = await syncMessage(
+        this.env.DISCORD_WEBHOOK_URL,
+        replace ? null : group.messageId,
+        message,
       );
       if (!result.ok) {
         await storage.setAlarm(Date.now() + result.retryAfterMs);
@@ -71,11 +95,13 @@ export class CommitMessage extends DurableObject<Env> {
           messageId: result.messageId ?? group.messageId,
         }),
       );
+      latest.replacedId = replace ? group.messageId : null;
+      latest.alerted = failed;
       latest.messageId = result.messageId;
       latest.synced = Math.max(latest.synced, version);
       storage.kv.put(KEY, latest);
       await storage.setAlarm(
-        latest.synced < latest.version
+        latest.replacedId || latest.synced < latest.version
           ? Date.now() + SYNC_DELAY_MS
           : latest.lastUpdate + RETAIN_MS,
       );
