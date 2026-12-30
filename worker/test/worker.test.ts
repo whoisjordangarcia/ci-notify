@@ -134,7 +134,7 @@ describe("one live message per commit", () => {
         pr: 4,
         action: "completed",
         status: "completed",
-        conclusion: "failure",
+        conclusion: "success",
         updatedAt: "2026-12-20T10:00:30Z",
       }),
     );
@@ -143,7 +143,7 @@ describe("one live message per commit", () => {
     const edit = calls()[1];
     expect(edit?.method).toBe("PATCH");
     expect(edit?.url).toBe(`${WEBHOOK}/messages/${messageId}`);
-    expect(edit?.body?.embeds[0]?.color).toBe(0xe7_4c_3c);
+    expect(edit?.body?.embeds[0]?.color).toBe(0x2e_cc_71);
     expect(edit?.body?.embeds[0]?.description).toContain("✅ [CI]");
     expect(edit?.body?.embeds[0]?.description).toContain("(1m 12s)");
 
@@ -177,12 +177,64 @@ describe("one live message per commit", () => {
       }),
     );
     await runDurableObjectAlarm(stub());
-    expect(calls().map((c) => c.method)).toEqual(["POST", "PATCH"]);
+    // A failure is posted again, because Discord does not alert for an edit.
+    expect(calls().map((c) => c.method)).toEqual(["POST", "POST"]);
     const embed = calls()[1]?.body?.embeds[0];
     expect(embed?.color).toBe(0xe7_4c_3c);
     expect(embed?.description).toContain("❌ [Workers Builds: tally-ci]");
     expect(embed?.description).toContain("(1m 12s)");
     expect(embed?.description).toContain("feat: live CI message");
+  });
+
+  it("posts a failure as a new message, once, and deletes the old one", async () => {
+    const failed = (attempt: number, updatedAt: string) =>
+      run({
+        action: "completed",
+        status: "completed",
+        conclusion: "failure",
+        attempt,
+        updatedAt,
+      });
+    const other = { id: 2, workflowId: 2, name: "Deploy" };
+    await deliver(run());
+    await runDurableObjectAlarm(stub());
+    const oldId = String(nextId);
+
+    await deliver(failed(1, "2026-12-20T10:01:00Z"));
+    await runDurableObjectAlarm(stub());
+    const newId = String(nextId);
+    fetchSpy.mockResolvedValueOnce(
+      new Response("", { status: 429, headers: { "retry-after": "3" } }),
+    );
+    await runDurableObjectAlarm(stub());
+    await runDurableObjectAlarm(stub());
+    expect(calls().map((c) => c.method)).toEqual([
+      "POST",
+      "POST",
+      "DELETE",
+      "DELETE",
+    ]);
+    expect(calls()[3]?.url).toBe(`${WEBHOOK}/messages/${oldId}`);
+
+    // Another job of the commit edits the new message: no second alert.
+    await deliver(run(other));
+    await runDurableObjectAlarm(stub());
+    expect(calls()[4]?.method).toBe("PATCH");
+    expect(calls()[4]?.url).toBe(`${WEBHOOK}/messages/${newId}`);
+
+    // A repeat that fails too is news.
+    await deliver(failed(2, "2026-12-20T10:09:00Z"));
+    await runDurableObjectAlarm(stub());
+    expect(calls()[5]?.method).toBe("POST");
+  });
+
+  it("posts one message for a commit that failed before its first message", async () => {
+    await deliver(
+      run({ action: "completed", status: "completed", conclusion: "failure" }),
+    );
+    await runDurableObjectAlarm(stub());
+    await runDurableObjectAlarm(stub());
+    expect(calls().map((c) => c.method)).toEqual(["POST"]);
   });
 
   it("posts a Cloudflare build that has no workflow run beside it", async () => {

@@ -33,10 +33,13 @@ export function groupKey(repo: string, sha: string): string {
 function updateFrom(
   event: string,
   payload: WorkflowRunPayload & PullRequestPayload & CheckRunPayload,
-  ignored: Set<string>,
+  env: Env,
 ): Update | null {
+  const ignored = parseIgnoreList(env.IGNORE_WORKFLOWS);
   if (event === "pull_request") return toMergedUpdate(payload);
-  if (event === "check_run") return toCheckUpdate(payload, ignored);
+  if (event === "check_run") {
+    return toCheckUpdate(payload, ignored, env.BUILD_LABELS);
+  }
   return toUpdate(payload, ignored);
 }
 
@@ -113,11 +116,7 @@ export default {
     } catch {
       return text("Invalid JSON", 400);
     }
-    const update = updateFrom(
-      event,
-      payload,
-      parseIgnoreList(env.IGNORE_WORKFLOWS),
-    );
+    const update = updateFrom(event, payload, env);
     if (!update) {
       return text("Skipped", 202);
     }

@@ -51,6 +51,10 @@ export interface Group {
   runs: Record<string, RunState>;
   merged?: Merged;
   messageId: string | null;
+  /** A message that `messageId` replaced and that still has to be deleted. */
+  replacedId?: string | null;
+  /** The failed runs already posted as a new message (see `failedRuns`). */
+  alerted?: string[];
   /** Bumped on every accepted change. */
   version: number;
   /** The version last rendered to Discord. */

@@ -131,6 +131,7 @@ export function toUpdate(
 export function toCheckUpdate(
   payload: CheckRunPayload,
   ignored: Set<string>,
+  labels: Record<string, string> = {},
 ): RunUpdate | null {
   const check = payload.check_run;
   const repo = payload.repository?.full_name;
@@ -160,7 +161,7 @@ export function toCheckUpdate(
     },
     run: {
       key: `check:${check.name}`,
-      name: check.name,
+      name: labels[check.name] ?? check.name,
       event: "check_run",
       runId: check.id,
       attempt: 1,
