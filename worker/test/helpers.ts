@@ -1,4 +1,8 @@
-import type { PullRequestPayload, WorkflowRunPayload } from "../src/github";
+import type {
+  CheckRunPayload,
+  PullRequestPayload,
+  WorkflowRunPayload,
+} from "../src/github";
 
 export const SECRET = "test-webhook-secret";
 export const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -63,6 +67,44 @@ export function workflowRun(options: RunOptions = {}): WorkflowRunPayload {
         message: "feat: live CI message\n\nLonger body.",
         author: { name: "Jordan Garcia" },
       },
+    },
+  };
+}
+
+/** A Cloudflare Workers build, as GitHub reports it. */
+export function checkRun(
+  options: {
+    action?: string;
+    app?: string;
+    id?: number;
+    name?: string;
+    status?: string;
+    conclusion?: string | null;
+    branch?: string;
+    sha?: string;
+    startedAt?: string;
+    completedAt?: string | null;
+  } = {},
+): CheckRunPayload {
+  return {
+    action: options.action ?? "created",
+    repository: {
+      full_name: "whoisjordangarcia/tally",
+      html_url: "https://github.com/whoisjordangarcia/tally",
+    },
+    check_run: {
+      id: options.id ?? 500,
+      name: options.name ?? "Workers Builds: tally-ci",
+      status: options.status ?? "in_progress",
+      conclusion: options.conclusion ?? null,
+      head_sha: options.sha ?? SHA,
+      html_url: "https://github.com/whoisjordangarcia/tally/runs/500",
+      details_url: "https://dash.cloudflare.com/builds/500",
+      started_at: options.startedAt ?? "2026-12-20T10:00:00Z",
+      completed_at: options.completedAt ?? null,
+      app: { slug: options.app ?? "cloudflare-workers-and-pages" },
+      check_suite: { head_branch: options.branch ?? "main" },
+      pull_requests: [],
     },
   };
 }

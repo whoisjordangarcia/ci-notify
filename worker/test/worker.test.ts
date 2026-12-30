@@ -15,10 +15,14 @@ import {
 } from "vitest";
 
 import { RETAIN_MS, type CommitMessage } from "../src/commit-message";
-import type { PullRequestPayload, WorkflowRunPayload } from "../src/github";
+import type {
+  CheckRunPayload,
+  PullRequestPayload,
+  WorkflowRunPayload,
+} from "../src/github";
 import { groupKey } from "../src/index";
 import type { Group } from "../src/state";
-import { pullRequest, SHA, sign, workflowRun } from "./helpers";
+import { checkRun, pullRequest, SHA, sign, workflowRun } from "./helpers";
 
 const WEBHOOK = "https://discord.test/api/webhooks/1/token";
 // Durable Object storage persists across tests in a file, so each test uses its own commit.
@@ -29,8 +33,13 @@ const stub = () =>
 const run = (options: Parameters<typeof workflowRun>[0] = {}) =>
   workflowRun({ sha, ...options });
 
+function eventOf(payload: object): string {
+  if ("check_run" in payload) return "check_run";
+  return "pull_request" in payload ? "pull_request" : "workflow_run";
+}
+
 async function deliver(
-  payload: WorkflowRunPayload | PullRequestPayload,
+  payload: WorkflowRunPayload | PullRequestPayload | CheckRunPayload,
 ): Promise<Response> {
   const body = JSON.stringify(payload);
   return exports.default.fetch("https://ci.sahgood.com/github", {
@@ -38,8 +47,7 @@ async function deliver(
     body,
     headers: {
       "content-type": "application/json",
-      "x-github-event":
-        "pull_request" in payload ? "pull_request" : "workflow_run",
+      "x-github-event": eventOf(payload),
       "x-hub-signature-256": await sign(body),
     },
   });
@@ -150,6 +158,75 @@ describe("one live message per commit", () => {
         groupKey("whoisjordangarcia/tally", sha),
       ).toString(),
     );
+  });
+
+  it("shows a Cloudflare build in the commit's message", async () => {
+    await deliver(run());
+    expect(await (await deliver(checkRun({ sha }))).text()).toBe("Updated");
+    await runDurableObjectAlarm(stub());
+    expect(calls()[0]?.body?.embeds[0]?.description).toContain(
+      "⏳ [Workers Builds: tally-ci](https://dash.cloudflare.com/builds/500)",
+    );
+    await deliver(
+      checkRun({
+        sha,
+        action: "completed",
+        status: "completed",
+        conclusion: "failure",
+        completedAt: "2026-12-20T10:01:12Z",
+      }),
+    );
+    await runDurableObjectAlarm(stub());
+    expect(calls().map((c) => c.method)).toEqual(["POST", "PATCH"]);
+    const embed = calls()[1]?.body?.embeds[0];
+    expect(embed?.color).toBe(0xe7_4c_3c);
+    expect(embed?.description).toContain("❌ [Workers Builds: tally-ci]");
+    expect(embed?.description).toContain("(1m 12s)");
+    expect(embed?.description).toContain("feat: live CI message");
+  });
+
+  it("posts a Cloudflare build that has no workflow run beside it", async () => {
+    await deliver(checkRun({ sha, branch: "feat/x" }));
+    await runDurableObjectAlarm(stub());
+    expect(calls().map((c) => c.method)).toEqual(["POST"]);
+    expect(calls()[0]?.body?.embeds[0]?.title).toBe("⏳ tally · feat/x");
+  });
+
+  it("shows a repeated Cloudflare build in place of the first", async () => {
+    const done = { sha, action: "completed", status: "completed" };
+    await deliver(
+      checkRun({
+        ...done,
+        conclusion: "failure",
+        completedAt: "2026-12-20T10:01:00Z",
+      }),
+    );
+    await deliver(
+      checkRun({
+        ...done,
+        id: 501,
+        conclusion: "success",
+        startedAt: "2026-12-20T10:05:00Z",
+        completedAt: "2026-12-20T10:06:00Z",
+      }),
+    );
+    await runDurableObjectAlarm(stub());
+    const description = calls()[0]?.body?.embeds[0]?.description;
+    expect(description).toContain("✅ [Workers Builds: tally-ci]");
+    expect(description).not.toContain("❌");
+  });
+
+  it("skips checks of other apps and of dependabot branches", async () => {
+    // Every Actions job is a check too, and its workflow already has a line.
+    for (const options of [
+      { app: "github-actions" },
+      { branch: "dependabot/npm_and_yarn/x" },
+      { action: "rerequested" },
+    ]) {
+      const res = await deliver(checkRun({ sha, ...options }));
+      expect(await res.text()).toBe("Skipped");
+    }
+    expect(await runDurableObjectAlarm(stub())).toBe(false);
   });
 
   it("edits the pull request's message when it is merged", async () => {

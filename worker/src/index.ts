@@ -1,12 +1,15 @@
 import type { Env } from "./env";
 import {
   parseIgnoreList,
+  toCheckUpdate,
   toMergedUpdate,
   toUpdate,
+  type CheckRunPayload,
   type PullRequestPayload,
   type WorkflowRunPayload,
 } from "./github";
 import { verifySignature } from "./signature";
+import type { Update } from "./state";
 import {
   postRelease,
   toReleaseMarker,
@@ -25,6 +28,16 @@ function text(body: string, status = 200): Response {
 /** Durable Object name: push and PR runs of one commit share a message. */
 export function groupKey(repo: string, sha: string): string {
   return `${repo}@${sha}`;
+}
+
+function updateFrom(
+  event: string,
+  payload: WorkflowRunPayload & PullRequestPayload & CheckRunPayload,
+  ignored: Set<string>,
+): Update | null {
+  if (event === "pull_request") return toMergedUpdate(payload);
+  if (event === "check_run") return toCheckUpdate(payload, ignored);
+  return toUpdate(payload, ignored);
 }
 
 export default {
@@ -86,20 +99,25 @@ export default {
       }
       return text("Release recorded", 202);
     }
-    if (event !== "workflow_run" && event !== "pull_request") {
+    if (
+      event !== "workflow_run" &&
+      event !== "pull_request" &&
+      event !== "check_run"
+    ) {
       return text(`Ignored event: ${event ?? "none"}`, 202);
     }
 
-    let payload: WorkflowRunPayload & PullRequestPayload;
+    let payload: WorkflowRunPayload & PullRequestPayload & CheckRunPayload;
     try {
       payload = JSON.parse(new TextDecoder().decode(body)) as typeof payload;
     } catch {
       return text("Invalid JSON", 400);
     }
-    const update =
-      event === "pull_request"
-        ? toMergedUpdate(payload)
-        : toUpdate(payload, parseIgnoreList(env.IGNORE_WORKFLOWS));
+    const update = updateFrom(
+      event,
+      payload,
+      parseIgnoreList(env.IGNORE_WORKFLOWS),
+    );
     if (!update) {
       return text("Skipped", 202);
     }

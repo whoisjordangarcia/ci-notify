@@ -43,7 +43,30 @@ export interface PullRequestPayload {
   };
 }
 
+/** The parts of a `check_run` webhook payload this Worker reads. */
+export interface CheckRunPayload {
+  action?: string;
+  repository?: { full_name?: string; html_url?: string };
+  check_run?: {
+    id: number;
+    name: string;
+    status: string;
+    conclusion: string | null;
+    head_sha: string;
+    html_url: string;
+    details_url?: string | null;
+    started_at?: string | null;
+    completed_at?: string | null;
+    app?: { slug?: string } | null;
+    check_suite?: { head_branch?: string | null } | null;
+    pull_requests?: { number: number }[];
+  };
+}
+
 const ACTIONS = new Set(["requested", "in_progress", "completed"]);
+const CHECK_ACTIONS = new Set(["created", "completed"]);
+/** Cloudflare builds only: every Actions job is a check too, and its workflow already has a line. */
+const CLOUDFLARE_APP = "cloudflare-workers-and-pages";
 
 export const DEFAULT_IGNORED = "Actions minutes";
 
@@ -98,6 +121,57 @@ export function toUpdate(
     updatedAt: run.updated_at,
   };
   return { commit, run: state };
+}
+
+/**
+ * A Cloudflare build as an update of its commit, or `null` for any other check.
+ * The payload has no commit message or author; a workflow run or merge of the
+ * same commit fills those in.
+ */
+export function toCheckUpdate(
+  payload: CheckRunPayload,
+  ignored: Set<string>,
+): RunUpdate | null {
+  const check = payload.check_run;
+  const repo = payload.repository?.full_name;
+  if (!check || !repo || !CHECK_ACTIONS.has(payload.action ?? "")) {
+    return null;
+  }
+  const branch = check.check_suite?.head_branch ?? "";
+  if (
+    check.app?.slug !== CLOUDFLARE_APP ||
+    branch.startsWith("dependabot/") ||
+    ignored.has(check.name)
+  ) {
+    return null;
+  }
+  const repoUrl = payload.repository?.html_url ?? `https://github.com/${repo}`;
+  const pr = check.pull_requests?.[0];
+  const startedAt = check.started_at ?? check.completed_at ?? "";
+  return {
+    commit: {
+      repo,
+      sha: check.head_sha,
+      branch,
+      title: "",
+      author: "",
+      commitUrl: `${repoUrl}/commit/${check.head_sha}`,
+      prUrl: pr ? `${repoUrl}/pull/${pr.number}` : null,
+    },
+    run: {
+      key: `check:${check.name}`,
+      name: check.name,
+      event: "check_run",
+      runId: check.id,
+      attempt: 1,
+      status: check.status,
+      conclusion: check.conclusion,
+      url: check.details_url ?? check.html_url,
+      createdAt: startedAt,
+      startedAt: check.started_at ?? null,
+      updatedAt: check.completed_at ?? startedAt,
+    },
+  };
 }
 
 /** A merged pull request as an update of its head commit, or `null` for any other pull request event. */
