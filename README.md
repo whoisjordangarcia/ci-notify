@@ -25,8 +25,11 @@ This repo is public and holds no secrets.
 ```
 
 - `POST /github` checks `X-Hub-Signature-256` (HMAC-SHA256) against `GITHUB_WEBHOOK_SECRET` and returns 401 if
-  it doesn't match. It accepts `workflow_run` events (`requested`, `in_progress`, `completed`) and
-  `pull_request` events (only a merge counts), and answers `ping` with 200.
+  it doesn't match. It accepts `workflow_run` events (`requested`, `in_progress`, `completed`),
+  `pull_request` events (only a merge counts) and `check_run` events (only Cloudflare builds count), and answers
+  `ping` with 200.
+- A Cloudflare build gets its own line, linked to its log in the Cloudflare dashboard. GitHub sends no commit message
+  or author with it, so a commit with only a Cloudflare build shows just its branch and SHA.
 - Events are grouped by **repo + head SHA**, so the push-triggered and PR-triggered runs of one commit share a
   message (a workflow that ran for both events gets a second line, `CI · PR`).
 - There is one SQLite-backed Durable Object per commit (`CommitMessage`). It stores the Discord message id and
@@ -49,7 +52,7 @@ The webhook secret is in `~/.config/ci-notify/github-webhook-secret` (chmod 600)
 
 ```sh
 jq -n --arg s "$(tr -d '\n' < ~/.config/ci-notify/github-webhook-secret)" \
-  '{name:"web",events:["workflow_run","pull_request","release"],config:{url:"https://ci.sahgood.com/github",content_type:"json",secret:$s}}' |
+  '{name:"web",events:["workflow_run","pull_request","check_run","release"],config:{url:"https://ci.sahgood.com/github",content_type:"json",secret:$s}}' |
   gh api -X POST repos/whoisjordangarcia/<repo>/hooks --input -
 ```
 
