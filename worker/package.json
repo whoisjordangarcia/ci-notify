@@ -26,5 +26,8 @@
     "vitest": "^5.1.2",
     "wrangler": "^4.176.0"
   },
-  "packageManager": "bun@1.5.0"
+  "packageManager": "bun@1.5.0",
+  "overrides": {
+    "ws": "^8.23.4"
+  }
 }
